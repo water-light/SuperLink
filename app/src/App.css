@@ -1,0 +1,182 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+:root {
+  --sl-accent: #007aff;
+  --sl-accent-soft: rgba(0, 122, 255, 0.12);
+  --sl-card-bg: rgba(255, 255, 255, 0.88);
+  --sl-card-border: rgba(15, 23, 42, 0.07);
+  --sl-card-shadow: 0 6px 24px rgba(15, 23, 42, 0.05), 0 1px 3px rgba(15, 23, 42, 0.03);
+  --sl-page-bg: #f4f6fb;
+}
+
+@media (prefers-color-scheme: dark) {
+  :root {
+    --sl-accent: #0a84ff;
+    --sl-accent-soft: rgba(10, 132, 255, 0.2);
+    --sl-card-bg: rgba(28, 28, 32, 0.86);
+    --sl-card-border: rgba(255, 255, 255, 0.1);
+    --sl-card-shadow: 0 10px 28px rgba(0, 0, 0, 0.35), 0 1px 2px rgba(0, 0, 0, 0.25);
+    --sl-page-bg: #0b0d12;
+  }
+}
+
+html,
+body,
+#app {
+  width: 100%;
+  height: 100%;
+  margin: 0;
+  padding: 0;
+  overflow: hidden;
+  overscroll-behavior: none;
+  background-color: var(--sl-page-bg);
+  -webkit-tap-highlight-color: transparent;
+  -webkit-font-smoothing: antialiased;
+}
+
+button,
+button:focus {
+  outline: none;
+}
+
+/* 页面通用柔和画布背景 + 顶部微光氛围 */
+.sl-page {
+  background-color: var(--sl-page-bg) !important;
+  background-image: radial-gradient(
+    ellipse 110% 38% at 50% 0%,
+    rgba(0, 122, 255, 0.09) 0%,
+    rgba(99, 102, 241, 0.04) 48%,
+    rgba(0, 0, 0, 0) 100%
+  );
+  background-repeat: no-repeat;
+}
+
+@media (prefers-color-scheme: dark) {
+  .sl-page {
+    background-image: radial-gradient(
+      ellipse 110% 42% at 50% 0%,
+      rgba(10, 132, 255, 0.16) 0%,
+      rgba(99, 102, 241, 0.07) 48%,
+      rgba(0, 0, 0, 0) 100%
+    );
+  }
+}
+
+/* 顶部导航栏轻量通透效果 */
+.sl-navbar-btn {
+  width: 34px;
+  height: 34px;
+  border-radius: 9999px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  background: rgba(15, 23, 42, 0.05);
+  color: rgba(15, 23, 42, 0.78);
+  transition:
+    transform 0.15s ease,
+    background-color 0.2s ease;
+}
+
+.sl-navbar-btn:active {
+  transform: scale(0.92);
+  background: rgba(15, 23, 42, 0.1);
+}
+
+@media (prefers-color-scheme: dark) {
+  .sl-navbar-btn {
+    background: rgba(255, 255, 255, 0.1);
+    color: rgba(255, 255, 255, 0.88);
+  }
+
+  .sl-navbar-btn:active {
+    background: rgba(255, 255, 255, 0.18);
+  }
+}
+
+/* 统一高级卡片质感 */
+.sl-card {
+  background: var(--sl-card-bg);
+  border: 1px solid var(--sl-card-border);
+  box-shadow: var(--sl-card-shadow);
+  border-radius: 22px;
+}
+
+.sl-card-glass {
+  background: rgba(255, 255, 255, 0.82);
+  -webkit-backdrop-filter: blur(18px) saturate(160%);
+  backdrop-filter: blur(18px) saturate(160%);
+  border: 1px solid rgba(255, 255, 255, 0.9);
+  box-shadow:
+    0 10px 30px rgba(0, 122, 255, 0.08),
+    0 2px 8px rgba(15, 23, 42, 0.04),
+    inset 0 1px 0 rgba(255, 255, 255, 0.95);
+  border-radius: 26px;
+}
+
+@media (prefers-color-scheme: dark) {
+  .sl-card-glass {
+    background: rgba(28, 32, 42, 0.82);
+    border: 1px solid rgba(255, 255, 255, 0.12);
+    box-shadow:
+      0 14px 36px rgba(0, 0, 0, 0.45),
+      inset 0 1px 0 rgba(255, 255, 255, 0.08);
+  }
+}
+
+/* 统一分组标题微标签 */
+.sl-section-label {
+  padding: 0 20px;
+  font-size: 12px;
+  font-weight: 600;
+  letter-spacing: 0.02em;
+  color: rgba(15, 23, 42, 0.5);
+}
+
+@media (prefers-color-scheme: dark) {
+  .sl-section-label {
+    color: rgba(255, 255, 255, 0.5);
+  }
+}
+
+/* 信息徽章与等宽数字 */
+.sl-mono-pill {
+  font-variant-numeric: tabular-nums;
+}
+
+/* 主页底部悬浮胶囊栏预留滚动安全边距 */
+.pb-tabbar-safe {
+  padding-bottom: calc(104px + env(safe-area-inset-bottom, 0px));
+}
+
+/* 二级页推入 / 返回转场动画 */
+.slide-left-enter-active,
+.slide-left-leave-active,
+.slide-right-enter-active,
+.slide-right-leave-active {
+  transition:
+    transform 0.28s cubic-bezier(0.32, 0.72, 0, 1),
+    opacity 0.28s ease;
+  will-change: transform, opacity;
+}
+
+.slide-left-enter-from {
+  transform: translate3d(100%, 0, 0);
+  z-index: 30;
+}
+
+.slide-left-leave-to {
+  transform: translate3d(-24%, 0, 0);
+  opacity: 0.85;
+}
+
+.slide-right-enter-from {
+  transform: translate3d(-24%, 0, 0);
+  opacity: 0.85;
+}
+
+.slide-right-leave-to {
+  transform: translate3d(100%, 0, 0);
+  z-index: 30;
+}

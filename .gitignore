@@ -1,0 +1,14 @@
+# Generated mobile native frameworks (built from share_lib)
+app/lib/*.aar
+app/lib/*.jar
+app/lib/*.xcframework/
+
+# Compiled binaries & packages
+*.apk
+*.ipa
+*.exe
+
+# OS junk
+.DS_Store
+Thumbs.db
+

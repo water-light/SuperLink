@@ -1,0 +1,106 @@
+name: Build iOS App (Unsigned IPA)
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [main, master]
+    paths:
+      - "share_lib/**"
+      - "app/src/**"
+      - "app/ios/**"
+      - "app/package.json"
+      - ".github/workflows/build-ios.yml"
+
+jobs:
+  build-ios:
+    runs-on: macos-latest
+    timeout-minutes: 30
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Go
+        uses: actions/setup-go@v5
+        with:
+          go-version-file: share_lib/go.mod
+          cache: true
+          cache-dependency-path: share_lib/go.sum
+
+      - name: Install gomobile and gobind
+        run: |
+          go install golang.org/x/mobile/cmd/gomobile@latest
+          go install golang.org/x/mobile/cmd/gobind@latest
+          echo "$(go env GOPATH)/bin" >> "$GITHUB_PATH"
+
+      - name: Initialize gomobile & build Sharelib.xcframework
+        working-directory: share_lib
+        run: |
+          gomobile init
+          mkdir -p ../app/lib
+          rm -rf ../app/lib/Sharelib.xcframework
+          gomobile bind -v -target=ios -iosversion=16.0 -o ../app/lib/Sharelib.xcframework .
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: "24"
+          cache: "npm"
+          cache-dependency-path: app/package-lock.json
+
+      - name: Build Vue frontend & sync Capacitor iOS
+        working-directory: app
+        run: |
+          npm ci
+          npm run build
+          npx cap sync ios
+
+      - name: Strip dev server.url from iOS capacitor.config.json
+        working-directory: app/ios/App/App
+        run: |
+          node -e '
+            const fs = require("fs");
+            const cfg = JSON.parse(fs.readFileSync("capacitor.config.json", "utf8"));
+            delete cfg.server;
+            fs.writeFileSync("capacitor.config.json", JSON.stringify(cfg, null, 2) + "\n");
+          '
+
+      - name: Build unsigned iOS App with xcodebuild
+        working-directory: app/ios/App
+        run: |
+          xcodebuild \
+            -project App.xcodeproj \
+            -scheme App \
+            -configuration Release \
+            -sdk iphoneos \
+            -destination "generic/platform=iOS" \
+            -derivedDataPath build \
+            CODE_SIGNING_ALLOWED=NO \
+            CODE_SIGNING_REQUIRED=NO \
+            CODE_SIGN_IDENTITY="" \
+            DEVELOPMENT_TEAM="" \
+            build
+
+      - name: Package SuperLink-ios-unsigned.ipa
+        working-directory: app/ios/App
+        run: |
+          rm -rf build/Payload build/SuperLink-ios-unsigned.ipa
+          mkdir -p build/Payload
+          cp -R build/Build/Products/Release-iphoneos/App.app build/Payload/App.app
+          cd build
+          zip -r -y SuperLink-ios-unsigned.ipa Payload
+
+      - name: Upload Unsigned IPA Artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: SuperLink-ios-unsigned-ipa
+          path: app/ios/App/build/SuperLink-ios-unsigned.ipa
+          retention-days: 14
+
+      - name: Upload Sharelib.xcframework Artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: Sharelib-xcframework
+          path: app/lib/Sharelib.xcframework
+          retention-days: 14
+

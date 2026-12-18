@@ -1,0 +1,21 @@
+# Build outputs
+/build/
+*.aar
+*.jar
+*.xcframework/
+*.framework/
+
+# Go test/build artifacts
+*.test
+*.out
+*.exe
+*.dll
+*.so
+*.dylib
+
+# IDE / OS
+.idea/
+.vscode/
+.DS_Store
+Thumbs.db
+

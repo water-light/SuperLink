@@ -1,0 +1,160 @@
+syntax = "proto3";
+
+package superlink.v1;
+
+option go_package = "share_lib/pb;pb";
+
+// FrameType identifies the control message carried in a length-prefixed ControlFrame.
+// Bulk payloads (speedtest blasts and file bodies) follow the control frame as raw binary streams.
+enum FrameType {
+  FRAME_TYPE_UNSPECIFIED = 0;
+  FRAME_TYPE_PING = 1;
+  FRAME_TYPE_PONG = 2;
+  FRAME_TYPE_MESSAGE = 3;
+  FRAME_TYPE_MESSAGE_ACK = 4;
+  FRAME_TYPE_SPEED_UPLOAD_REQ = 5;
+  FRAME_TYPE_SPEED_UPLOAD_RESP = 6;
+  FRAME_TYPE_SPEED_DOWNLOAD_REQ = 7;
+  FRAME_TYPE_FILE_OFFER = 8;
+  FRAME_TYPE_FILE_ACCEPT = 9;
+  FRAME_TYPE_FILE_COMPLETE = 10;
+  FRAME_TYPE_CLIPBOARD = 11;
+  FRAME_TYPE_CLIPBOARD_ACK = 12;
+  FRAME_TYPE_FILE_CHUNK_REQ = 13;
+  FRAME_TYPE_FILE_CHUNK_ACK = 14;
+  FRAME_TYPE_ERROR = 15;
+}
+
+message ControlFrame {
+  uint32 version = 1;
+  FrameType type = 2;
+
+  oneof payload {
+    PingPayload ping = 10;
+    PongPayload pong = 11;
+    MessagePayload message = 12;
+    MessageAckPayload message_ack = 13;
+    SpeedUploadReq speed_upload_req = 14;
+    SpeedUploadResp speed_upload_resp = 15;
+    SpeedDownloadReq speed_download_req = 16;
+    FileOfferPayload file_offer = 17;
+    FileAcceptPayload file_accept = 18;
+    FileCompletePayload file_complete = 19;
+    ErrorPayload error = 20;
+    ClipboardPayload clipboard = 21;
+    ClipboardAckPayload clipboard_ack = 22;
+    FileChunkReq file_chunk_req = 23;
+    FileChunkAck file_chunk_ack = 24;
+  }
+}
+
+message PingPayload {
+  int64 client_time_ns = 1;
+}
+
+message PongPayload {
+  int64 client_time_ns = 1;
+  int64 server_time_ns = 2;
+}
+
+message MessagePayload {
+  string id = 1;
+  string sender_id = 2;
+  string content = 3;
+  string content_type = 4;
+  int64 timestamp_ms = 5;
+}
+
+message MessageAckPayload {
+  string id = 1;
+  bool ok = 2;
+  string ack_text = 3;
+}
+
+// Clipboard sync / remote URL open control frame.
+message ClipboardPayload {
+  string id = 1;
+  string sender_id = 2;
+  string sender_name = 3;
+  string content = 4;
+  string content_type = 5; // "text" | "url" | "code" | "otp"
+  bool open_url = 6;       // true => receiver opens content in system browser
+  bool auto_copy = 7;      // true => receiver writes content to system clipboard
+  int64 timestamp_ms = 8;
+}
+
+message ClipboardAckPayload {
+  string id = 1;
+  bool ok = 2;
+  string error = 3;
+}
+
+// Followed by raw binary upload stream until write-side EOF.
+message SpeedUploadReq {
+  int64 expected_bytes = 1;
+  uint32 chunk_size = 2;
+}
+
+message SpeedUploadResp {
+  int64 received_bytes = 1;
+  int64 elapsed_ns = 2;
+}
+
+// Server responds directly with raw binary download stream until write-side EOF.
+message SpeedDownloadReq {
+  uint32 duration_ms = 1;
+  int64 max_bytes = 2;
+  uint32 chunk_size = 3;
+}
+
+// Initiates a raw-stream file transfer. After FileAcceptPayload(accepted=true),
+// the sender streams raw file bytes from resume_offset to EOF, then receives FileCompletePayload.
+message FileOfferPayload {
+  string transfer_id = 1;
+  string file_name = 2;
+  int64 file_size = 3;
+  string mime_type = 4;
+  string sha256 = 5;
+  int64 offset = 6;
+  string sender_id = 7;
+  string sender_name = 8;
+  bool sync_to_clipboard = 9; // true => receiver writes image/file into system clipboard for Ctrl+V
+  uint32 parallel_streams = 10; // > 1 => sender streams byte ranges via parallel FileChunkReq streams
+}
+
+message FileAcceptPayload {
+  string transfer_id = 1;
+  bool accepted = 2;
+  int64 resume_offset = 3;
+  string reason = 4;
+  uint32 parallel_streams = 5;
+}
+
+// Opened on parallel data streams for large files: followed immediately by `length` raw bytes.
+message FileChunkReq {
+  string transfer_id = 1;
+  int64 offset = 2;
+  int64 length = 3;
+  uint32 stream_index = 4;
+}
+
+message FileChunkAck {
+  string transfer_id = 1;
+  uint32 stream_index = 2;
+  bool ok = 3;
+  int64 written_bytes = 4;
+  string error = 5;
+}
+
+message FileCompletePayload {
+  string transfer_id = 1;
+  bool ok = 2;
+  int64 received_bytes = 3;
+  string sha256 = 4;
+  string error = 5;
+}
+
+message ErrorPayload {
+  int32 code = 1;
+  string message = 2;
+}
