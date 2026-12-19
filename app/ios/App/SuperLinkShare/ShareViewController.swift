@@ -2,26 +2,22 @@ import Foundation
 import UIKit
 import UniformTypeIdentifiers
 
-@objc protocol SuperLinkApplicationURLOpener: AnyObject {
-    @objc(openURL:options:completionHandler:)
-    optional func superlinkOpenURL(
-        _ url: NSURL,
-        options: NSDictionary,
-        completionHandler: ((Bool) -> Void)?
-    )
-}
-
 @objc(ShareViewController)
 final class ShareViewController: UIViewController {
     private static let appGroupIdentifier = "group.com.superlink.app"
     private static let pasteboardManifestType = "com.superlink.share.manifest"
     private static let pasteboardBlobPrefix = "com.superlink.share.blob."
-    private static let maxPasteboardTotalBytes = 35 * 1024 * 1024 // 35 MiB safe Share Extension budget
+    private static let maxPasteboardTotalBytes = 10 * 1024 * 1024 // 10 MiB safe XPC & Jetsam budget
 
     private var didStartProcessing = false
+    private var preparedURL: URL?
+
+    private let titleLabel = UILabel()
     private let statusLabel = UILabel()
     private let spinner = UIActivityIndicatorView(style: .medium)
+    private let openAppButton = UIButton(type: .system)
     private let closeButton = UIButton(type: .system)
+    private let buttonStack = UIStackView()
 
     private struct ExtractedFile {
         let name: String
@@ -41,37 +37,63 @@ final class ShareViewController: UIViewController {
         processIncomingShare()
     }
 
-    // MARK: - Minimal Translucent Native Handoff Card
+    // MARK: - Native Handoff Card UI
 
     private func setupUI() {
-        view.backgroundColor = UIColor.black.withAlphaComponent(0.28)
+        view.backgroundColor = UIColor.black.withAlphaComponent(0.32)
 
         let card = UIVisualEffectView(effect: UIBlurEffect(style: .systemMaterial))
         card.translatesAutoresizingMaskIntoConstraints = false
-        card.layer.cornerRadius = 20
+        card.layer.cornerRadius = 22
         card.clipsToBounds = true
 
         spinner.translatesAutoresizingMaskIntoConstraints = false
         spinner.startAnimating()
 
+        titleLabel.translatesAutoresizingMaskIntoConstraints = false
+        titleLabel.text = "SuperLink"
+        titleLabel.font = UIFont.systemFont(ofSize: 17, weight: .bold)
+        titleLabel.textColor = .label
+        titleLabel.textAlignment = .center
+
         statusLabel.translatesAutoresizingMaskIntoConstraints = false
-        statusLabel.text = "正在发送到 SuperLink…"
-        statusLabel.font = UIFont.systemFont(ofSize: 15, weight: .semibold)
-        statusLabel.textColor = .label
+        statusLabel.text = "正在读取分享内容…"
+        statusLabel.font = UIFont.systemFont(ofSize: 14, weight: .regular)
+        statusLabel.textColor = .secondaryLabel
         statusLabel.textAlignment = .center
         statusLabel.numberOfLines = 0
 
+        openAppButton.translatesAutoresizingMaskIntoConstraints = false
+        openAppButton.setTitle("打开 SuperLink", for: .normal)
+        openAppButton.titleLabel?.font = UIFont.systemFont(ofSize: 15, weight: .semibold)
+        openAppButton.backgroundColor = UIColor.systemBlue
+        openAppButton.setTitleColor(.white, for: .normal)
+        openAppButton.layer.cornerRadius = 11
+        openAppButton.heightAnchor.constraint(equalToConstant: 42).isActive = true
+        openAppButton.addTarget(self, action: #selector(handleOpenAppTap), for: .touchUpInside)
+
         closeButton.translatesAutoresizingMaskIntoConstraints = false
         closeButton.setTitle("完成", for: .normal)
-        closeButton.titleLabel?.font = UIFont.systemFont(ofSize: 15, weight: .semibold)
-        closeButton.isHidden = true
+        closeButton.titleLabel?.font = UIFont.systemFont(ofSize: 15, weight: .medium)
+        closeButton.backgroundColor = UIColor.secondarySystemFill
+        closeButton.setTitleColor(.label, for: .normal)
+        closeButton.layer.cornerRadius = 11
+        closeButton.heightAnchor.constraint(equalToConstant: 42).isActive = true
         closeButton.addTarget(self, action: #selector(handleCloseTap), for: .touchUpInside)
 
-        let stack = UIStackView(arrangedSubviews: [spinner, statusLabel, closeButton])
+        buttonStack.translatesAutoresizingMaskIntoConstraints = false
+        buttonStack.axis = .horizontal
+        buttonStack.spacing = 10
+        buttonStack.distribution = .fillEqually
+        buttonStack.addArrangedSubview(openAppButton)
+        buttonStack.addArrangedSubview(closeButton)
+        buttonStack.isHidden = true
+
+        let stack = UIStackView(arrangedSubviews: [spinner, titleLabel, statusLabel, buttonStack])
         stack.translatesAutoresizingMaskIntoConstraints = false
         stack.axis = .vertical
-        stack.alignment = .center
-        stack.spacing = 12
+        stack.alignment = .fill
+        stack.spacing = 10
 
         card.contentView.addSubview(stack)
         view.addSubview(card)
@@ -79,30 +101,49 @@ final class ShareViewController: UIViewController {
         NSLayoutConstraint.activate([
             card.centerXAnchor.constraint(equalTo: view.centerXAnchor),
             card.centerYAnchor.constraint(equalTo: view.centerYAnchor),
-            card.widthAnchor.constraint(lessThanOrEqualToConstant: 300),
-            card.widthAnchor.constraint(greaterThanOrEqualToConstant: 210),
+            card.widthAnchor.constraint(equalToConstant: 300),
 
             stack.topAnchor.constraint(equalTo: card.contentView.topAnchor, constant: 22),
-            stack.bottomAnchor.constraint(equalTo: card.contentView.bottomAnchor, constant: -22),
+            stack.bottomAnchor.constraint(equalTo: card.contentView.bottomAnchor, constant: -20),
             stack.leadingAnchor.constraint(equalTo: card.contentView.leadingAnchor, constant: 20),
             stack.trailingAnchor.constraint(equalTo: card.contentView.trailingAnchor, constant: -20)
         ])
     }
 
-    @objc private func handleCloseTap() {
-        extensionContext?.completeRequest(returningItems: nil, completionHandler: nil)
-    }
-
-    private func showMessageAndAllowClose(_ message: String) {
+    private func updateStatus(_ text: String) {
         DispatchQueue.main.async {
-            self.spinner.stopAnimating()
-            self.spinner.isHidden = true
-            self.statusLabel.text = message
-            self.closeButton.isHidden = false
+            self.statusLabel.text = text
         }
     }
 
-    // MARK: - Attachment Extraction
+    private func showResultCard(title: String, message: String, showOpenButton: Bool) {
+        DispatchQueue.main.async {
+            self.spinner.stopAnimating()
+            self.spinner.isHidden = true
+            self.titleLabel.text = title
+            self.statusLabel.text = message
+            self.openAppButton.isHidden = !showOpenButton
+            self.buttonStack.isHidden = false
+        }
+    }
+
+    @objc private func handleOpenAppTap() {
+        guard let url = preparedURL else {
+            finishExtension()
+            return
+        }
+        extensionContext?.open(url) { [weak self] _ in
+            DispatchQueue.main.async {
+                self?.finishExtension()
+            }
+        }
+    }
+
+    @objc private func handleCloseTap() {
+        finishExtension()
+    }
+
+    // MARK: - Attachment Extraction (Low-Memory Safe)
 
     private func processIncomingShare() {
         guard let inputItems = extensionContext?.inputItems as? [NSExtensionItem], !inputItems.isEmpty else {
@@ -125,7 +166,7 @@ final class ShareViewController: UIViewController {
             if !fallbackText.isEmpty {
                 handoffToHostApp(shareId: shareId, subject: subject, texts: [fallbackText], files: [])
             } else {
-                finishExtension()
+                showResultCard(title: "SuperLink", message: "未检测到可分享的内容", showOpenButton: false)
             }
             return
         }
@@ -137,16 +178,16 @@ final class ShareViewController: UIViewController {
         var skippedLargeCount = 0
         var accumulatedBytes = 0
         let hasAppGroup = FileManager.default.containerURL(forSecurityApplicationGroupIdentifier: Self.appGroupIdentifier) != nil
-        let maxSingleBytes = hasAppGroup ? (200 * 1024 * 1024) : Self.maxPasteboardTotalBytes
+        let maxTotalBytes = hasAppGroup ? (150 * 1024 * 1024) : Self.maxPasteboardTotalBytes
 
         for (index, provider) in providers.enumerated() {
             if provider.hasItemConformingToTypeIdentifier(UTType.image.identifier) {
                 group.enter()
-                extractImage(from: provider, index: index, maxBytes: maxSingleBytes) { result in
+                extractImage(from: provider, index: index, maxBytes: maxTotalBytes) { result in
                     collectLock.lock()
                     switch result {
                     case .file(let file):
-                        if hasAppGroup || accumulatedBytes + file.data.count <= Self.maxPasteboardTotalBytes {
+                        if accumulatedBytes + file.data.count <= maxTotalBytes {
                             accumulatedBytes += file.data.count
                             extractedFiles.append(file)
                         } else {
@@ -162,11 +203,11 @@ final class ShareViewController: UIViewController {
                 }
             } else if provider.hasItemConformingToTypeIdentifier(UTType.fileURL.identifier) {
                 group.enter()
-                extractFile(from: provider, typeIdentifier: UTType.fileURL.identifier, index: index, maxBytes: maxSingleBytes) { result in
+                extractFileURL(from: provider, index: index, maxBytes: maxTotalBytes) { result in
                     collectLock.lock()
                     switch result {
                     case .file(let file):
-                        if hasAppGroup || accumulatedBytes + file.data.count <= Self.maxPasteboardTotalBytes {
+                        if accumulatedBytes + file.data.count <= maxTotalBytes {
                             accumulatedBytes += file.data.count
                             extractedFiles.append(file)
                         } else {
@@ -180,23 +221,23 @@ final class ShareViewController: UIViewController {
                     collectLock.unlock()
                     group.leave()
                 }
-            } else if provider.hasItemConformingToTypeIdentifier(UTType.movie.identifier) ||
-                      provider.hasItemConformingToTypeIdentifier(UTType.pdf.identifier) ||
+            } else if provider.hasItemConformingToTypeIdentifier(UTType.pdf.identifier) ||
+                      provider.hasItemConformingToTypeIdentifier(UTType.movie.identifier) ||
                       provider.hasItemConformingToTypeIdentifier(UTType.archive.identifier) {
                 let targetType: String
-                if provider.hasItemConformingToTypeIdentifier(UTType.movie.identifier) {
-                    targetType = UTType.movie.identifier
-                } else if provider.hasItemConformingToTypeIdentifier(UTType.pdf.identifier) {
+                if provider.hasItemConformingToTypeIdentifier(UTType.pdf.identifier) {
                     targetType = UTType.pdf.identifier
+                } else if provider.hasItemConformingToTypeIdentifier(UTType.movie.identifier) {
+                    targetType = UTType.movie.identifier
                 } else {
                     targetType = UTType.archive.identifier
                 }
                 group.enter()
-                extractFile(from: provider, typeIdentifier: targetType, index: index, maxBytes: maxSingleBytes) { result in
+                extractFile(from: provider, typeIdentifier: targetType, index: index, maxBytes: maxTotalBytes) { result in
                     collectLock.lock()
                     switch result {
                     case .file(let file):
-                        if hasAppGroup || accumulatedBytes + file.data.count <= Self.maxPasteboardTotalBytes {
+                        if accumulatedBytes + file.data.count <= maxTotalBytes {
                             accumulatedBytes += file.data.count
                             extractedFiles.append(file)
                         } else {
@@ -238,11 +279,11 @@ final class ShareViewController: UIViewController {
                 }
             } else if provider.hasItemConformingToTypeIdentifier(UTType.data.identifier) {
                 group.enter()
-                extractFile(from: provider, typeIdentifier: UTType.data.identifier, index: index, maxBytes: maxSingleBytes) { result in
+                extractFile(from: provider, typeIdentifier: UTType.data.identifier, index: index, maxBytes: maxTotalBytes) { result in
                     collectLock.lock()
                     switch result {
                     case .file(let file):
-                        if hasAppGroup || accumulatedBytes + file.data.count <= Self.maxPasteboardTotalBytes {
+                        if accumulatedBytes + file.data.count <= maxTotalBytes {
                             accumulatedBytes += file.data.count
                             extractedFiles.append(file)
                         } else {
@@ -263,9 +304,13 @@ final class ShareViewController: UIViewController {
             guard let self = self else { return }
             if extractedFiles.isEmpty && extractedTexts.isEmpty {
                 if skippedLargeCount > 0 {
-                    self.showMessageAndAllowClose("文件超过 35MB 免费签名中转上限。\n请打开 SuperLink App 直接选择文件高速发送。")
+                    self.showResultCard(
+                        title: "文件较大",
+                        message: "系统分享中转上限为 10MB。\n大文件请直接打开 SuperLink App，点击设备 →「发送文件」高速直传（不限大小）。",
+                        showOpenButton: false
+                    )
                 } else {
-                    self.showMessageAndAllowClose("未检测到可分享的图片、文件或文本")
+                    self.showResultCard(title: "SuperLink", message: "未检测到可分享的图片、文件或文本", showOpenButton: false)
                 }
                 return
             }
@@ -283,16 +328,11 @@ final class ShareViewController: UIViewController {
         let accessed = url.startAccessingSecurityScopedResource()
         defer { if accessed { url.stopAccessingSecurityScopedResource() } }
 
-        // Check file size BEFORE loading into RAM so iOS Share Extension (120MB Jetsam limit) never crashes!
         if let attrs = try? FileManager.default.attributesOfItem(atPath: url.path),
            let sizeNum = attrs[.size] as? NSNumber {
             let fileSize = sizeNum.int64Value
-            if fileSize <= 0 {
-                return .none
-            }
-            if fileSize > Int64(maxBytes) {
-                return .tooLarge
-            }
+            if fileSize <= 0 { return .none }
+            if fileSize > Int64(maxBytes) { return .tooLarge }
         }
 
         guard let data = try? Data(contentsOf: url, options: .mappedIfSafe), !data.isEmpty else {
@@ -306,39 +346,68 @@ final class ShareViewController: UIViewController {
         return .file(ExtractedFile(name: name, mimeType: mime, data: data))
     }
 
+    // Try loadFileRepresentation FIRST so Photos/Files never decode huge bitmaps into Share Extension RAM!
     private func extractImage(from provider: NSItemProvider, index: Int, maxBytes: Int, completion: @escaping (ExtractResult) -> Void) {
-        provider.loadItem(forTypeIdentifier: UTType.image.identifier, options: nil) { item, _ in
-            if let url = item as? URL {
-                let res = Self.readFileSafely(at: url, maxBytes: maxBytes, defaultName: "image_\(index + 1).jpg", fallbackMime: "image/jpeg")
+        provider.loadFileRepresentation(forTypeIdentifier: UTType.image.identifier) { tempURL, _ in
+            if let tempURL = tempURL {
+                let res = Self.readFileSafely(at: tempURL, maxBytes: maxBytes, defaultName: "image_\(index + 1).jpg", fallbackMime: "image/jpeg")
                 if case .none = res {} else {
                     completion(res)
                     return
                 }
             }
-            if let image = item as? UIImage {
-                if let file = Self.encodeImage(image, suggestedName: provider.suggestedName, index: index) {
-                    completion(file.data.count <= maxBytes ? .file(file) : .tooLarge)
-                    return
-                }
-            }
-            if let data = item as? Data, !data.isEmpty {
-                if data.count > maxBytes {
-                    completion(.tooLarge)
-                    return
-                }
-                let base = Self.cleanSuggestedName(provider.suggestedName) ?? "screenshot_\(Int(Date().timeIntervalSince1970))_\(index + 1)"
-                let name = base.contains(".") ? base : "\(base).png"
-                completion(.file(ExtractedFile(name: name, mimeType: "image/png", data: data)))
-                return
-            }
 
-            provider.loadFileRepresentation(forTypeIdentifier: UTType.image.identifier) { tempURL, _ in
-                guard let tempURL = tempURL else {
-                    completion(.none)
+            // Fallback for in-memory UIImage (e.g., iOS Screenshot editor)
+            provider.loadItem(forTypeIdentifier: UTType.image.identifier, options: nil) { item, _ in
+                if let url = item as? URL {
+                    completion(Self.readFileSafely(at: url, maxBytes: maxBytes, defaultName: "image_\(index + 1).jpg", fallbackMime: "image/jpeg"))
                     return
                 }
-                completion(Self.readFileSafely(at: tempURL, maxBytes: maxBytes, defaultName: "photo_\(index + 1).jpg", fallbackMime: "image/jpeg"))
+                if let image = item as? UIImage {
+                    let encoded = autoreleasepool {
+                        Self.encodeImageLowMemory(image, suggestedName: provider.suggestedName, index: index)
+                    }
+                    if let file = encoded {
+                        completion(file.data.count <= maxBytes ? .file(file) : .tooLarge)
+                    } else {
+                        completion(.none)
+                    }
+                    return
+                }
+                if let data = item as? Data, !data.isEmpty {
+                    if data.count > maxBytes {
+                        completion(.tooLarge)
+                        return
+                    }
+                    let base = Self.cleanSuggestedName(provider.suggestedName) ?? "screenshot_\(Int(Date().timeIntervalSince1970))_\(index + 1)"
+                    let name = base.contains(".") ? base : "\(base).jpg"
+                    completion(.file(ExtractedFile(name: name, mimeType: "image/jpeg", data: data)))
+                    return
+                }
+                completion(.none)
             }
+        }
+    }
+
+    private func extractFileURL(from provider: NSItemProvider, index: Int, maxBytes: Int, completion: @escaping (ExtractResult) -> Void) {
+        provider.loadItem(forTypeIdentifier: UTType.fileURL.identifier, options: nil) { item, _ in
+            if let url = item as? URL, url.isFileURL {
+                let res = Self.readFileSafely(at: url, maxBytes: maxBytes, defaultName: "shared_\(index + 1).bin", fallbackMime: "application/octet-stream")
+                if case .none = res {} else {
+                    completion(res)
+                    return
+                }
+            } else if let data = item as? Data,
+                      let urlStr = String(data: data, encoding: .utf8),
+                      let url = URL(string: urlStr),
+                      url.isFileURL {
+                let res = Self.readFileSafely(at: url, maxBytes: maxBytes, defaultName: "shared_\(index + 1).bin", fallbackMime: "application/octet-stream")
+                if case .none = res {} else {
+                    completion(res)
+                    return
+                }
+            }
+            self.extractFile(from: provider, typeIdentifier: UTType.fileURL.identifier, index: index, maxBytes: maxBytes, completion: completion)
         }
     }
 
@@ -352,9 +421,8 @@ final class ShareViewController: UIViewController {
                 }
             }
             provider.loadItem(forTypeIdentifier: typeIdentifier, options: nil) { item, _ in
-                if let url = item as? URL {
-                    let res = Self.readFileSafely(at: url, maxBytes: maxBytes, defaultName: "shared_\(index + 1).bin", fallbackMime: "application/octet-stream")
-                    completion(res)
+                if let url = item as? URL, url.isFileURL {
+                    completion(Self.readFileSafely(at: url, maxBytes: maxBytes, defaultName: "shared_\(index + 1).bin", fallbackMime: "application/octet-stream"))
                     return
                 }
                 if let data = item as? Data, !data.isEmpty {
@@ -371,12 +439,24 @@ final class ShareViewController: UIViewController {
         }
     }
 
-    // MARK: - Handoff to Host App (App Group -> URL Query / UIPasteboard)
+    // MARK: - Handoff to Host App (Official APIs Only — Zero Responder-Chain Hacks!)
 
     private func handoffToHostApp(shareId: String, subject: String, texts: [String], files: [ExtractedFile]) {
         let joinedText = texts.joined(separator: "\n").trimmingCharacters(in: .whitespacesAndNewlines)
+        updateStatus("正在准备发送到 SuperLink…")
 
-        // Pure text / URL (short): pass directly in URL query for zero pasteboard prompt!
+        let summaryText: String
+        if let first = files.first {
+            let totalKB = max(1, files.reduce(0) { $0 + $1.data.count } / 1024)
+            let sizeStr = totalKB >= 1024 ? String(format: "%.1f MB", Double(totalKB) / 1024.0) : "\(totalKB) KB"
+            summaryText = files.count > 1
+                ? "已准备 \(files.count) 个文件（共 \(sizeStr)）\n请切回 SuperLink App 即可自动弹出发送窗口。"
+                : "已准备：\(first.name)（\(sizeStr)）\n请切回 SuperLink App 即可自动弹出发送窗口。"
+        } else {
+            summaryText = "已准备文本/链接内容\n请切回 SuperLink App 即可自动弹出发送窗口。"
+        }
+
+        // Pure short text/URL: write pasteboard backup AND construct URL query
         if files.isEmpty && joinedText.utf8.count <= 6144 {
             var comps = URLComponents()
             comps.scheme = "superlink"
@@ -387,23 +467,15 @@ final class ShareViewController: UIViewController {
                 URLQueryItem(name: "text", value: joinedText),
                 URLQueryItem(name: "subject", value: subject)
             ]
-            if let url = comps.url {
-                DispatchQueue.main.async {
-                    self.openHostApp(url: url) { opened in
-                        if opened {
-                            self.finishExtension()
-                        } else {
-                            // Store in pasteboard as fallback too so switching to SuperLink picks it up
-                            self.writePasteboardFallback(shareId: shareId, subject: subject, text: joinedText, files: [])
-                            self.showMessageAndAllowClose("内容已准备就绪，请切换到 SuperLink App 发送")
-                        }
-                    }
-                }
-                return
+            DispatchQueue.main.async {
+                self.writePasteboardFallback(shareId: shareId, subject: subject, text: joinedText, files: [])
+                self.preparedURL = comps.url
+                self.tryOpenOrShowReady(url: comps.url, readyMessage: summaryText)
             }
+            return
         }
 
-        // Tier 1: App Group shared container if entitlement is active
+        // Tier 1: App Group shared container (paid Apple Developer profile)
         if let container = FileManager.default.containerURL(forSecurityApplicationGroupIdentifier: Self.appGroupIdentifier) {
             let shareDir = container.appendingPathComponent("SuperLinkShare/\(shareId)", isDirectory: true)
             if (try? FileManager.default.createDirectory(at: shareDir, withIntermediateDirectories: true)) != nil {
@@ -427,37 +499,48 @@ final class ShareViewController: UIViewController {
                     "files": manifestFiles
                 ]
                 if let mData = try? JSONSerialization.data(withJSONObject: manifest),
-                   (try? mData.write(to: shareDir.appendingPathComponent("manifest.json"), options: .atomic)) != nil,
-                   let url = URL(string: "superlink://share?source=appgroup&id=\(shareId)") {
+                   (try? mData.write(to: shareDir.appendingPathComponent("manifest.json"), options: .atomic)) != nil {
+                    let url = URL(string: "superlink://share?source=appgroup&id=\(shareId)")
                     DispatchQueue.main.async {
-                        self.openHostApp(url: url) { opened in
-                            if opened {
-                                self.finishExtension()
-                            } else {
-                                self.showMessageAndAllowClose("内容已准备就绪，请切换到 SuperLink App 发送")
-                            }
-                        }
+                        self.preparedURL = url
+                        self.tryOpenOrShowReady(url: url, readyMessage: summaryText)
                     }
                     return
                 }
             }
         }
 
-        // Tier 2: UIPasteboard handoff (works seamlessly with Free Apple ID + Sideloadly!)
+        // Tier 2: UIPasteboard local handoff (works with Free Apple ID + Sideloadly!)
         DispatchQueue.main.async {
             guard self.writePasteboardFallback(shareId: shareId, subject: subject, text: joinedText, files: files) else {
-                self.showMessageAndAllowClose("序列化分享内容失败")
+                self.showResultCard(title: "准备失败", message: "无法写入共享缓存，请重试或直接打开 SuperLink 发送。", showOpenButton: false)
                 return
             }
-            guard let url = URL(string: "superlink://share?source=pasteboard&id=\(shareId)") else {
-                self.finishExtension()
-                return
-            }
-            self.openHostApp(url: url) { opened in
+            let url = URL(string: "superlink://share?source=pasteboard&id=\(shareId)")
+            self.preparedURL = url
+            self.tryOpenOrShowReady(url: url, readyMessage: summaryText)
+        }
+    }
+
+    private func tryOpenOrShowReady(url: URL?, readyMessage: String) {
+        guard let url = url else {
+            showResultCard(title: "已就绪", message: readyMessage, showOpenButton: false)
+            return
+        }
+        // Use ONLY Apple's official NSExtensionContext.open(_:completionHandler:) — never crashes on iOS 18/26!
+        extensionContext?.open(url) { [weak self] opened in
+            DispatchQueue.main.async {
+                guard let self = self else { return }
                 if opened {
-                    self.finishExtension()
+                    DispatchQueue.main.asyncAfter(deadline: .now() + 0.2) {
+                        self.finishExtension()
+                    }
                 } else {
-                    self.showMessageAndAllowClose("已准备好 \(max(files.count, 1)) 项内容，请切换到 SuperLink App 即可发送")
+                    self.showResultCard(
+                        title: "已准备好分享",
+                        message: readyMessage,
+                        showOpenButton: false
+                    )
                 }
             }
         }
@@ -493,30 +576,9 @@ final class ShareViewController: UIViewController {
 
         UIPasteboard.general.setItems([pbItem], options: [
             .localOnly: true,
-            .expirationDate: Date().addingTimeInterval(180)
+            .expirationDate: Date().addingTimeInterval(300)
         ])
         return true
-    }
-
-    private func openHostApp(url: URL, completion: @escaping (Bool) -> Void) {
-        let openWithOptionsSel = NSSelectorFromString("openURL:options:completionHandler:")
-
-        // 100% arm64e PAC-safe objc_msgSend via AnyObject @objc optional protocol (no unsafeBitCast!)
-        var responder: UIResponder? = self
-        while let current = responder {
-            let obj: AnyObject = current
-            if obj.responds(to: openWithOptionsSel) {
-                _ = obj.superlinkOpenURL?(url as NSURL, options: [:] as NSDictionary) { success in
-                    DispatchQueue.main.async { completion(success) }
-                }
-                return
-            }
-            responder = current.next
-        }
-
-        extensionContext?.open(url) { success in
-            DispatchQueue.main.async { completion(success) }
-        }
     }
 
     private func finishExtension() {
@@ -525,19 +587,30 @@ final class ShareViewController: UIViewController {
         }
     }
 
-    // MARK: - Helpers
+    // MARK: - Low-Memory Image Helper
 
-    private static func encodeImage(_ image: UIImage, suggestedName: String?, index: Int) -> ExtractedFile? {
+    private static func encodeImageLowMemory(_ image: UIImage, suggestedName: String?, index: Int) -> ExtractedFile? {
+        let maxSide: CGFloat = 2048
+        let size = image.size
+        var targetImage = image
+
+        if max(size.width, size.height) > maxSide {
+            let scale = maxSide / max(size.width, size.height)
+            let newSize = CGSize(width: floor(size.width * scale), height: floor(size.height * scale))
+            let format = UIGraphicsImageRendererFormat.default()
+            format.scale = 1.0
+            let renderer = UIGraphicsImageRenderer(size: newSize, format: format)
+            targetImage = renderer.image { _ in
+                image.draw(in: CGRect(origin: .zero, size: newSize))
+            }
+        }
+
+        guard let jpg = targetImage.jpegData(compressionQuality: 0.88), !jpg.isEmpty else {
+            return nil
+        }
         let base = cleanSuggestedName(suggestedName) ?? "screenshot_\(Int(Date().timeIntervalSince1970))_\(index + 1)"
-        if let png = image.pngData(), png.count <= 12 * 1024 * 1024 {
-            let name = base.lowercased().hasSuffix(".png") ? base : "\(base).png"
-            return ExtractedFile(name: name, mimeType: "image/png", data: png)
-        }
-        if let jpg = image.jpegData(compressionQuality: 0.9) {
-            let name = base.lowercased().hasSuffix(".jpg") || base.lowercased().hasSuffix(".jpeg") ? base : "\(base).jpg"
-            return ExtractedFile(name: name, mimeType: "image/jpeg", data: jpg)
-        }
-        return nil
+        let name = base.lowercased().hasSuffix(".jpg") || base.lowercased().hasSuffix(".jpeg") ? base : "\(base).jpg"
+        return ExtractedFile(name: name, mimeType: "image/jpeg", data: jpg)
     }
 
     private static func cleanSuggestedName(_ raw: String?) -> String? {

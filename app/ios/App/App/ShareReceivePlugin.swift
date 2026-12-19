@@ -57,13 +57,28 @@ public final class ShareReceivePlugin: CAPPlugin, CAPBridgedPlugin {
     }
 
     @objc func getPendingShare(_ call: CAPPluginCall) {
-        Self.lock.lock()
-        let payload = Self.pendingPayload
-        Self.lock.unlock()
-        if let payload = payload {
-            call.resolve(["payload": payload])
-        } else {
-            call.resolve(["payload": NSNull()])
+        DispatchQueue.main.async {
+            Self.lock.lock()
+            var payload = Self.pendingPayload
+            Self.lock.unlock()
+
+            if payload == nil, UIPasteboard.general.data(forPasteboardType: Self.pasteboardManifestType) != nil {
+                SharelibPlugin.suppressClipboardAutoSync(seconds: 3.0)
+                if let consumed = Self.consumeFromPasteboard(expectedId: UUID().uuidString),
+                   let sid = consumed["id"] as? String {
+                    Self.lock.lock()
+                    Self.lastHandledShareId = sid
+                    Self.pendingPayload = consumed
+                    Self.lock.unlock()
+                    payload = consumed
+                }
+            }
+
+            if let payload = payload {
+                call.resolve(["payload": payload])
+            } else {
+                call.resolve(["payload": NSNull()])
+            }
         }
     }
 
