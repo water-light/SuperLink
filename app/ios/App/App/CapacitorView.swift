@@ -3,9 +3,117 @@ import WebKit
 import Capacitor
 import Sharelib
 
+public final class SuperLinkRouter: Router {
+    public var basePath: String = ""
+    public static var recentRoutes: [String] = []
+
+    public init() {}
+
+    public func route(for path: String) -> String {
+        let trimmed = path.trimmingCharacters(in: CharacterSet(charactersIn: "/"))
+        let resolved: String
+        if trimmed.isEmpty {
+            resolved = basePath + "/index.html"
+        } else {
+            let lastComponent = (trimmed as NSString).lastPathComponent
+            if (lastComponent as NSString).pathExtension.isEmpty {
+                resolved = basePath + "/index.html"
+            } else {
+                let normalized = path.hasPrefix("/") ? path : "/" + path
+                resolved = basePath + normalized
+            }
+        }
+        Self.recentRoutes.append("route('\(path)') -> '\(resolved)'")
+        if Self.recentRoutes.count > 12 {
+            Self.recentRoutes.removeFirst()
+        }
+        return resolved
+    }
+}
+
+private final class NavTraceProxy: NSObject, WKNavigationDelegate {
+    weak var target: WKNavigationDelegate?
+    var events: [String] = []
+
+    init(target: WKNavigationDelegate?) {
+        self.target = target
+    }
+
+    private func record(_ line: String) {
+        events.append(line)
+        if events.count > 20 {
+            events.removeFirst()
+        }
+    }
+
+    func webView(_ webView: WKWebView, didStartProvisionalNavigation navigation: WKNavigation!) {
+        record("didStartProvisional url=\(webView.url?.absoluteString ?? "nil")")
+        target?.webView?(webView, didStartProvisionalNavigation: navigation)
+    }
+
+    func webView(
+        _ webView: WKWebView,
+        decidePolicyFor navigationAction: WKNavigationAction,
+        decisionHandler: @escaping (WKNavigationActionPolicy) -> Void
+    ) {
+        let reqUrl = navigationAction.request.url?.absoluteString ?? "nil"
+        if let handler = target as? WebViewDelegationHandler {
+            handler.webView(webView, decidePolicyFor: navigationAction) { [weak self] policy in
+                self?.record("decidePolicy(\(reqUrl)) -> \(policy == .allow ? "allow" : "cancel")")
+                decisionHandler(policy)
+            }
+        } else {
+            record("decidePolicy(\(reqUrl)) -> default allow")
+            decisionHandler(.allow)
+        }
+    }
+
+    func webView(_ webView: WKWebView, didCommit navigation: WKNavigation!) {
+        record("didCommit url=\(webView.url?.absoluteString ?? "nil")")
+        target?.webView?(webView, didCommit: navigation)
+    }
+
+    func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
+        record("didFinish url=\(webView.url?.absoluteString ?? "nil")")
+        target?.webView?(webView, didFinish: navigation)
+    }
+
+    func webView(_ webView: WKWebView, didFail navigation: WKNavigation!, withError error: Error) {
+        let ns = error as NSError
+        record("didFail domain=\(ns.domain) code=\(ns.code) desc=\(ns.localizedDescription)")
+        target?.webView?(webView, didFail: navigation, withError: error)
+    }
+
+    func webView(_ webView: WKWebView, didFailProvisionalNavigation navigation: WKNavigation!, withError error: Error) {
+        let ns = error as NSError
+        record("didFailProvisional domain=\(ns.domain) code=\(ns.code) desc=\(ns.localizedDescription)")
+        target?.webView?(webView, didFailProvisionalNavigation: navigation, withError: error)
+    }
+
+    func webViewWebContentProcessDidTerminate(_ webView: WKWebView) {
+        record("webContentProcessDidTerminate")
+        target?.webViewWebContentProcessDidTerminate?(webView)
+    }
+
+    func webView(
+        _ webView: WKWebView,
+        didReceive challenge: URLAuthenticationChallenge,
+        completionHandler: @escaping (URLSession.AuthChallengeDisposition, URLCredential?) -> Void
+    ) {
+        if let handler = target as? WebViewDelegationHandler {
+            handler.webView(webView, didReceive: challenge) { disposition, credential in
+                completionHandler(disposition, credential)
+            }
+        } else {
+            completionHandler(.performDefaultHandling, nil)
+        }
+    }
+}
+
 public final class SuperLinkBridgeViewController: CAPBridgeViewController {
     private var didScheduleBootCheck = false
     private weak var diagContainer: UIView?
+    private var navProxy: NavTraceProxy?
 
     public static var adaptiveBackgroundColor: UIColor {
         UIColor { trait in
@@ -13,6 +121,10 @@ public final class SuperLinkBridgeViewController: CAPBridgeViewController {
                 ? UIColor(red: 11.0 / 255.0, green: 13.0 / 255.0, blue: 18.0 / 255.0, alpha: 1.0)
                 : UIColor(red: 244.0 / 255.0, green: 246.0 / 255.0, blue: 251.0 / 255.0, alpha: 1.0)
         }
+    }
+
+    override public func router() -> Router {
+        return SuperLinkRouter()
     }
 
     override public func capacitorDidLoad() {
@@ -23,6 +135,11 @@ public final class SuperLinkBridgeViewController: CAPBridgeViewController {
         webView?.scrollView.backgroundColor = bg
         if #available(iOS 16.4, *) {
             webView?.isInspectable = true
+        }
+        if let wv = webView {
+            let proxy = NavTraceProxy(target: wv.navigationDelegate)
+            navProxy = proxy
+            wv.navigationDelegate = proxy
         }
     }
 
@@ -42,8 +159,6 @@ public final class SuperLinkBridgeViewController: CAPBridgeViewController {
             return
         }
 
-        // Capacitor sets webView.isOpaque = false during initial load; if provisional navigation failed
-        // it never gets restored, leaving a transparent hole over the window.
         if !wv.isOpaque && !wv.isLoading {
             wv.isOpaque = true
         }
@@ -78,7 +193,6 @@ public final class SuperLinkBridgeViewController: CAPBridgeViewController {
                let kids = obj["kids"] as? Int,
                let txt = obj["txt"] as? Int,
                kids > 0 && txt > 0 {
-                // Vue app mounted and rendered visible text; everything is healthy.
                 return
             }
 
@@ -100,26 +214,26 @@ public final class SuperLinkBridgeViewController: CAPBridgeViewController {
             indexSize = size
         }
 
-        let cfgURL = Bundle.main.url(forResource: "capacitor.config", withExtension: "json")
-        let cfgText = cfgURL.flatMap { try? String(contentsOf: $0, encoding: .utf8) } ?? "(missing)"
+        let navLog = (navProxy?.events ?? []).joined(separator: "\n")
+        let routeLog = SuperLinkRouter.recentRoutes.joined(separator: "\n")
 
         let wv = webView
         let report = """
         [SuperLink iOS 原生启动诊断]
         原因: \(reason)
         iOS: \(UIDevice.current.systemVersion) (\(UIDevice.current.model))
-        View Bounds: \(NSCoder.string(for: view.bounds))
-        WebView Frame: \(wv.map { NSCoder.string(for: $0.frame) } ?? "nil")
+        CWD: \(FileManager.default.currentDirectoryPath)
         WebView URL: \(wv?.url?.absoluteString ?? "nil")
         isLoading: \(wv?.isLoading ?? false) | progress: \(wv?.estimatedProgress ?? -1) | isOpaque: \(wv?.isOpaque ?? false)
         serverURL: \(bridge?.config.serverURL.absoluteString ?? "nil")
-        localURL: \(bridge?.config.localURL.absoluteString ?? "nil")
-        appLocation: \(bridge?.config.appLocation.path ?? "nil")
         public/index.html: exists=\(indexExists), bytes=\(indexSize)
         JS Probe: \(jsProbe)
 
-        --- capacitor.config.json ---
-        \(cfgText)
+        --- Nav Events ---
+        \(navLog.isEmpty ? "(none)" : navLog)
+
+        --- Router Calls ---
+        \(routeLog.isEmpty ? "(none)" : routeLog)
         """
 
         let container = UIView(frame: view.bounds)
