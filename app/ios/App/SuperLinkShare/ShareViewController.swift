@@ -1,7 +1,15 @@
 import Foundation
 import UIKit
 import UniformTypeIdentifiers
-import ObjectiveC
+
+@objc protocol SuperLinkApplicationURLOpener: AnyObject {
+    @objc(openURL:options:completionHandler:)
+    optional func superlinkOpenURL(
+        _ url: NSURL,
+        options: NSDictionary,
+        completionHandler: ((Bool) -> Void)?
+    )
+}
 
 @objc(ShareViewController)
 final class ShareViewController: UIViewController {
@@ -54,7 +62,7 @@ final class ShareViewController: UIViewController {
         statusLabel.numberOfLines = 0
 
         closeButton.translatesAutoresizingMaskIntoConstraints = false
-        closeButton.setTitle("关闭", for: .normal)
+        closeButton.setTitle("完成", for: .normal)
         closeButton.titleLabel?.font = UIFont.systemFont(ofSize: 15, weight: .semibold)
         closeButton.isHidden = true
         closeButton.addTarget(self, action: #selector(handleCloseTap), for: .touchUpInside)
@@ -85,7 +93,7 @@ final class ShareViewController: UIViewController {
         extensionContext?.completeRequest(returningItems: nil, completionHandler: nil)
     }
 
-    private func showErrorAndAllowClose(_ message: String) {
+    private func showMessageAndAllowClose(_ message: String) {
         DispatchQueue.main.async {
             self.spinner.stopAnimating()
             self.spinner.isHidden = true
@@ -129,36 +137,47 @@ final class ShareViewController: UIViewController {
         var skippedLargeCount = 0
         var accumulatedBytes = 0
         let hasAppGroup = FileManager.default.containerURL(forSecurityApplicationGroupIdentifier: Self.appGroupIdentifier) != nil
+        let maxSingleBytes = hasAppGroup ? (200 * 1024 * 1024) : Self.maxPasteboardTotalBytes
 
         for (index, provider) in providers.enumerated() {
             if provider.hasItemConformingToTypeIdentifier(UTType.image.identifier) {
                 group.enter()
-                extractImage(from: provider, index: index) { file in
-                    if let file = file {
-                        collectLock.lock()
+                extractImage(from: provider, index: index, maxBytes: maxSingleBytes) { result in
+                    collectLock.lock()
+                    switch result {
+                    case .file(let file):
                         if hasAppGroup || accumulatedBytes + file.data.count <= Self.maxPasteboardTotalBytes {
                             accumulatedBytes += file.data.count
                             extractedFiles.append(file)
                         } else {
                             skippedLargeCount += 1
                         }
-                        collectLock.unlock()
+                    case .tooLarge:
+                        skippedLargeCount += 1
+                    case .none:
+                        break
                     }
+                    collectLock.unlock()
                     group.leave()
                 }
             } else if provider.hasItemConformingToTypeIdentifier(UTType.fileURL.identifier) {
                 group.enter()
-                extractFile(from: provider, typeIdentifier: UTType.fileURL.identifier, index: index) { file in
-                    if let file = file {
-                        collectLock.lock()
+                extractFile(from: provider, typeIdentifier: UTType.fileURL.identifier, index: index, maxBytes: maxSingleBytes) { result in
+                    collectLock.lock()
+                    switch result {
+                    case .file(let file):
                         if hasAppGroup || accumulatedBytes + file.data.count <= Self.maxPasteboardTotalBytes {
                             accumulatedBytes += file.data.count
                             extractedFiles.append(file)
                         } else {
                             skippedLargeCount += 1
                         }
-                        collectLock.unlock()
+                    case .tooLarge:
+                        skippedLargeCount += 1
+                    case .none:
+                        break
                     }
+                    collectLock.unlock()
                     group.leave()
                 }
             } else if provider.hasItemConformingToTypeIdentifier(UTType.movie.identifier) ||
@@ -173,17 +192,22 @@ final class ShareViewController: UIViewController {
                     targetType = UTType.archive.identifier
                 }
                 group.enter()
-                extractFile(from: provider, typeIdentifier: targetType, index: index) { file in
-                    if let file = file {
-                        collectLock.lock()
+                extractFile(from: provider, typeIdentifier: targetType, index: index, maxBytes: maxSingleBytes) { result in
+                    collectLock.lock()
+                    switch result {
+                    case .file(let file):
                         if hasAppGroup || accumulatedBytes + file.data.count <= Self.maxPasteboardTotalBytes {
                             accumulatedBytes += file.data.count
                             extractedFiles.append(file)
                         } else {
                             skippedLargeCount += 1
                         }
-                        collectLock.unlock()
+                    case .tooLarge:
+                        skippedLargeCount += 1
+                    case .none:
+                        break
                     }
+                    collectLock.unlock()
                     group.leave()
                 }
             } else if provider.hasItemConformingToTypeIdentifier(UTType.url.identifier) {
@@ -214,17 +238,22 @@ final class ShareViewController: UIViewController {
                 }
             } else if provider.hasItemConformingToTypeIdentifier(UTType.data.identifier) {
                 group.enter()
-                extractFile(from: provider, typeIdentifier: UTType.data.identifier, index: index) { file in
-                    if let file = file {
-                        collectLock.lock()
+                extractFile(from: provider, typeIdentifier: UTType.data.identifier, index: index, maxBytes: maxSingleBytes) { result in
+                    collectLock.lock()
+                    switch result {
+                    case .file(let file):
                         if hasAppGroup || accumulatedBytes + file.data.count <= Self.maxPasteboardTotalBytes {
                             accumulatedBytes += file.data.count
                             extractedFiles.append(file)
                         } else {
                             skippedLargeCount += 1
                         }
-                        collectLock.unlock()
+                    case .tooLarge:
+                        skippedLargeCount += 1
+                    case .none:
+                        break
                     }
+                    collectLock.unlock()
                     group.leave()
                 }
             }
@@ -234,9 +263,9 @@ final class ShareViewController: UIViewController {
             guard let self = self else { return }
             if extractedFiles.isEmpty && extractedTexts.isEmpty {
                 if skippedLargeCount > 0 {
-                    self.showErrorAndAllowClose("文件超过 35MB 免费签名中转上限。\n请在「文件」App 点「打开方式 -> SuperLink」或打开 SuperLink 直接选择文件发送。")
+                    self.showMessageAndAllowClose("文件超过 35MB 免费签名中转上限。\n请打开 SuperLink App 直接选择文件高速发送。")
                 } else {
-                    self.showErrorAndAllowClose("未检测到可分享的图片、文件或文本")
+                    self.showMessageAndAllowClose("未检测到可分享的图片、文件或文本")
                 }
                 return
             }
@@ -244,69 +273,100 @@ final class ShareViewController: UIViewController {
         }
     }
 
-    private func extractImage(from provider: NSItemProvider, index: Int, completion: @escaping (ExtractedFile?) -> Void) {
+    private enum ExtractResult {
+        case file(ExtractedFile)
+        case tooLarge
+        case none
+    }
+
+    private static func readFileSafely(at url: URL, maxBytes: Int, defaultName: String, fallbackMime: String) -> ExtractResult {
+        let accessed = url.startAccessingSecurityScopedResource()
+        defer { if accessed { url.stopAccessingSecurityScopedResource() } }
+
+        // Check file size BEFORE loading into RAM so iOS Share Extension (120MB Jetsam limit) never crashes!
+        if let attrs = try? FileManager.default.attributesOfItem(atPath: url.path),
+           let sizeNum = attrs[.size] as? NSNumber {
+            let fileSize = sizeNum.int64Value
+            if fileSize <= 0 {
+                return .none
+            }
+            if fileSize > Int64(maxBytes) {
+                return .tooLarge
+            }
+        }
+
+        guard let data = try? Data(contentsOf: url, options: .mappedIfSafe), !data.isEmpty else {
+            return .none
+        }
+        if data.count > maxBytes {
+            return .tooLarge
+        }
+        let name = url.lastPathComponent.isEmpty ? defaultName : url.lastPathComponent
+        let mime = Self.mimeType(forExtension: url.pathExtension, fallback: fallbackMime)
+        return .file(ExtractedFile(name: name, mimeType: mime, data: data))
+    }
+
+    private func extractImage(from provider: NSItemProvider, index: Int, maxBytes: Int, completion: @escaping (ExtractResult) -> Void) {
         provider.loadItem(forTypeIdentifier: UTType.image.identifier, options: nil) { item, _ in
             if let url = item as? URL {
-                let accessed = url.startAccessingSecurityScopedResource()
-                defer { if accessed { url.stopAccessingSecurityScopedResource() } }
-                if let data = try? Data(contentsOf: url), !data.isEmpty {
-                    let name = url.lastPathComponent.isEmpty ? "image_\(index + 1).jpg" : url.lastPathComponent
-                    let mime = Self.mimeType(forExtension: url.pathExtension, fallback: "image/jpeg")
-                    completion(ExtractedFile(name: name, mimeType: mime, data: data))
+                let res = Self.readFileSafely(at: url, maxBytes: maxBytes, defaultName: "image_\(index + 1).jpg", fallbackMime: "image/jpeg")
+                if case .none = res {} else {
+                    completion(res)
                     return
                 }
             }
             if let image = item as? UIImage {
                 if let file = Self.encodeImage(image, suggestedName: provider.suggestedName, index: index) {
-                    completion(file)
+                    completion(file.data.count <= maxBytes ? .file(file) : .tooLarge)
                     return
                 }
             }
             if let data = item as? Data, !data.isEmpty {
+                if data.count > maxBytes {
+                    completion(.tooLarge)
+                    return
+                }
                 let base = Self.cleanSuggestedName(provider.suggestedName) ?? "screenshot_\(Int(Date().timeIntervalSince1970))_\(index + 1)"
                 let name = base.contains(".") ? base : "\(base).png"
-                completion(ExtractedFile(name: name, mimeType: "image/png", data: data))
+                completion(.file(ExtractedFile(name: name, mimeType: "image/png", data: data)))
                 return
             }
 
-            // Secondary fallback: loadFileRepresentation for HEIC/Photos assets
             provider.loadFileRepresentation(forTypeIdentifier: UTType.image.identifier) { tempURL, _ in
-                guard let tempURL = tempURL, let data = try? Data(contentsOf: tempURL), !data.isEmpty else {
-                    completion(nil)
+                guard let tempURL = tempURL else {
+                    completion(.none)
                     return
                 }
-                let name = tempURL.lastPathComponent.isEmpty ? "photo_\(index + 1).jpg" : tempURL.lastPathComponent
-                let mime = Self.mimeType(forExtension: tempURL.pathExtension, fallback: "image/jpeg")
-                completion(ExtractedFile(name: name, mimeType: mime, data: data))
+                completion(Self.readFileSafely(at: tempURL, maxBytes: maxBytes, defaultName: "photo_\(index + 1).jpg", fallbackMime: "image/jpeg"))
             }
         }
     }
 
-    private func extractFile(from provider: NSItemProvider, typeIdentifier: String, index: Int, completion: @escaping (ExtractedFile?) -> Void) {
+    private func extractFile(from provider: NSItemProvider, typeIdentifier: String, index: Int, maxBytes: Int, completion: @escaping (ExtractResult) -> Void) {
         provider.loadFileRepresentation(forTypeIdentifier: typeIdentifier) { tempURL, _ in
-            if let tempURL = tempURL, let data = try? Data(contentsOf: tempURL), !data.isEmpty {
-                let name = tempURL.lastPathComponent.isEmpty ? "shared_\(index + 1).bin" : tempURL.lastPathComponent
-                let mime = Self.mimeType(forExtension: tempURL.pathExtension, fallback: "application/octet-stream")
-                completion(ExtractedFile(name: name, mimeType: mime, data: data))
-                return
+            if let tempURL = tempURL {
+                let res = Self.readFileSafely(at: tempURL, maxBytes: maxBytes, defaultName: "shared_\(index + 1).bin", fallbackMime: "application/octet-stream")
+                if case .none = res {} else {
+                    completion(res)
+                    return
+                }
             }
             provider.loadItem(forTypeIdentifier: typeIdentifier, options: nil) { item, _ in
                 if let url = item as? URL {
-                    let accessed = url.startAccessingSecurityScopedResource()
-                    defer { if accessed { url.stopAccessingSecurityScopedResource() } }
-                    if let data = try? Data(contentsOf: url), !data.isEmpty {
-                        let name = url.lastPathComponent.isEmpty ? "shared_\(index + 1).bin" : url.lastPathComponent
-                        let mime = Self.mimeType(forExtension: url.pathExtension, fallback: "application/octet-stream")
-                        completion(ExtractedFile(name: name, mimeType: mime, data: data))
-                        return
-                    }
-                }
-                if let data = item as? Data, !data.isEmpty {
-                    let name = Self.cleanSuggestedName(provider.suggestedName) ?? "shared_\(index + 1).bin"
-                    completion(ExtractedFile(name: name, mimeType: "application/octet-stream", data: data))
+                    let res = Self.readFileSafely(at: url, maxBytes: maxBytes, defaultName: "shared_\(index + 1).bin", fallbackMime: "application/octet-stream")
+                    completion(res)
                     return
                 }
-                completion(nil)
+                if let data = item as? Data, !data.isEmpty {
+                    if data.count > maxBytes {
+                        completion(.tooLarge)
+                        return
+                    }
+                    let name = Self.cleanSuggestedName(provider.suggestedName) ?? "shared_\(index + 1).bin"
+                    completion(.file(ExtractedFile(name: name, mimeType: "application/octet-stream", data: data)))
+                    return
+                }
+                completion(.none)
             }
         }
     }
@@ -329,7 +389,15 @@ final class ShareViewController: UIViewController {
             ]
             if let url = comps.url {
                 DispatchQueue.main.async {
-                    self.openHostApp(url: url) { self.finishExtension() }
+                    self.openHostApp(url: url) { opened in
+                        if opened {
+                            self.finishExtension()
+                        } else {
+                            // Store in pasteboard as fallback too so switching to SuperLink picks it up
+                            self.writePasteboardFallback(shareId: shareId, subject: subject, text: joinedText, files: [])
+                            self.showMessageAndAllowClose("内容已准备就绪，请切换到 SuperLink App 发送")
+                        }
+                    }
                 }
                 return
             }
@@ -359,18 +427,44 @@ final class ShareViewController: UIViewController {
                     "files": manifestFiles
                 ]
                 if let mData = try? JSONSerialization.data(withJSONObject: manifest),
-                   (try? mData.write(to: shareDir.appendingPathComponent("manifest.json"), options: .atomic)) != nil {
-                    if let url = URL(string: "superlink://share?source=appgroup&id=\(shareId)") {
-                        DispatchQueue.main.async {
-                            self.openHostApp(url: url) { self.finishExtension() }
+                   (try? mData.write(to: shareDir.appendingPathComponent("manifest.json"), options: .atomic)) != nil,
+                   let url = URL(string: "superlink://share?source=appgroup&id=\(shareId)") {
+                    DispatchQueue.main.async {
+                        self.openHostApp(url: url) { opened in
+                            if opened {
+                                self.finishExtension()
+                            } else {
+                                self.showMessageAndAllowClose("内容已准备就绪，请切换到 SuperLink App 发送")
+                            }
                         }
-                        return
                     }
+                    return
                 }
             }
         }
 
         // Tier 2: UIPasteboard handoff (works seamlessly with Free Apple ID + Sideloadly!)
+        DispatchQueue.main.async {
+            guard self.writePasteboardFallback(shareId: shareId, subject: subject, text: joinedText, files: files) else {
+                self.showMessageAndAllowClose("序列化分享内容失败")
+                return
+            }
+            guard let url = URL(string: "superlink://share?source=pasteboard&id=\(shareId)") else {
+                self.finishExtension()
+                return
+            }
+            self.openHostApp(url: url) { opened in
+                if opened {
+                    self.finishExtension()
+                } else {
+                    self.showMessageAndAllowClose("已准备好 \(max(files.count, 1)) 项内容，请切换到 SuperLink App 即可发送")
+                }
+            }
+        }
+    }
+
+    @discardableResult
+    private func writePasteboardFallback(shareId: String, subject: String, text: String, files: [ExtractedFile]) -> Bool {
         var manifestFiles: [[String: Any]] = []
         var pbItem: [String: Any] = [:]
 
@@ -388,61 +482,40 @@ final class ShareViewController: UIViewController {
         let manifest: [String: Any] = [
             "id": shareId,
             "subject": subject,
-            "text": joinedText,
+            "text": text,
             "files": manifestFiles
         ]
 
         guard let manifestData = try? JSONSerialization.data(withJSONObject: manifest) else {
-            showErrorAndAllowClose("序列化分享内容失败")
-            return
+            return false
         }
         pbItem[Self.pasteboardManifestType] = manifestData
 
-        DispatchQueue.main.async {
-            UIPasteboard.general.setItems([pbItem], options: [
-                .localOnly: true,
-                .expirationDate: Date().addingTimeInterval(120)
-            ])
-            guard let url = URL(string: "superlink://share?source=pasteboard&id=\(shareId)") else {
-                self.finishExtension()
-                return
-            }
-            self.openHostApp(url: url) {
-                self.finishExtension()
-            }
-        }
+        UIPasteboard.general.setItems([pbItem], options: [
+            .localOnly: true,
+            .expirationDate: Date().addingTimeInterval(180)
+        ])
+        return true
     }
 
-    private func openHostApp(url: URL, completion: @escaping () -> Void) {
+    private func openHostApp(url: URL, completion: @escaping (Bool) -> Void) {
         let openWithOptionsSel = NSSelectorFromString("openURL:options:completionHandler:")
-        let legacyOpenSel = NSSelectorFromString("openURL:")
 
+        // 100% arm64e PAC-safe objc_msgSend via AnyObject @objc optional protocol (no unsafeBitCast!)
         var responder: UIResponder? = self
         while let current = responder {
-            if current.responds(to: openWithOptionsSel),
-               let imp = class_getMethodImplementation(type(of: current), openWithOptionsSel) {
-                typealias OpenFunc = @convention(c) (
-                    AnyObject,
-                    Selector,
-                    NSURL,
-                    NSDictionary,
-                    (@convention(block) (Bool) -> Void)?
-                ) -> Void
-                let fn = unsafeBitCast(imp, to: OpenFunc.self)
-                fn(current, openWithOptionsSel, url as NSURL, [:] as NSDictionary, { _ in
-                    DispatchQueue.main.async { completion() }
-                })
-                return
-            } else if current.responds(to: legacyOpenSel) {
-                _ = current.perform(legacyOpenSel, with: url)
-                DispatchQueue.main.asyncAfter(deadline: .now() + 0.15) { completion() }
+            let obj: AnyObject = current
+            if obj.responds(to: openWithOptionsSel) {
+                _ = obj.superlinkOpenURL?(url as NSURL, options: [:] as NSDictionary) { success in
+                    DispatchQueue.main.async { completion(success) }
+                }
                 return
             }
             responder = current.next
         }
 
-        extensionContext?.open(url) { _ in
-            DispatchQueue.main.async { completion() }
+        extensionContext?.open(url) { success in
+            DispatchQueue.main.async { completion(success) }
         }
     }
 
@@ -470,7 +543,7 @@ final class ShareViewController: UIViewController {
     private static func cleanSuggestedName(_ raw: String?) -> String? {
         guard let raw = raw?.trimmingCharacters(in: .whitespacesAndNewlines), !raw.isEmpty else { return nil }
         let invalid = CharacterSet(charactersIn: "/\\:*?\"<>|\r\n\t")
-        let cleaned = raw.components(separatedBy: invalid).joined(separator: "_")
+        let cleaned = raw.components(separatedBy: invalid).joined(separator: "_").trimmingCharacters(in: .whitespacesAndNewlines)
         return cleaned.isEmpty ? nil : cleaned
     }
 

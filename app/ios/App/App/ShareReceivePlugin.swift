@@ -21,15 +21,34 @@ public final class ShareReceivePlugin: CAPPlugin, CAPBridgedPlugin {
     private static weak var activeInstance: ShareReceivePlugin?
     private static var pendingPayload: [String: Any]?
     private static var lastHandledShareId: String = ""
+    private var becomeActiveObserver: NSObjectProtocol?
 
     public override func load() {
         super.load()
         Self.lock.lock()
         Self.activeInstance = self
         Self.lock.unlock()
+
+        becomeActiveObserver = NotificationCenter.default.addObserver(
+            forName: UIApplication.didBecomeActiveNotification,
+            object: nil,
+            queue: .main
+        ) { _ in
+            // Fallback pickup if user switched back manually after Share Extension prepared pasteboard handoff
+            if UIPasteboard.general.data(forPasteboardType: Self.pasteboardManifestType) != nil {
+                SharelibPlugin.suppressClipboardAutoSync(seconds: 3.0)
+                if let payload = Self.consumeFromPasteboard(expectedId: UUID().uuidString),
+                   let sid = payload["id"] as? String {
+                    Self.deliverPayload(payload, shareId: sid)
+                }
+            }
+        }
     }
 
     deinit {
+        if let o = becomeActiveObserver {
+            NotificationCenter.default.removeObserver(o)
+        }
         Self.lock.lock()
         if Self.activeInstance === self {
             Self.activeInstance = nil
@@ -417,3 +436,4 @@ public final class ShareReceivePlugin: CAPPlugin, CAPBridgedPlugin {
         return "application/octet-stream"
     }
 }
+

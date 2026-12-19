@@ -727,10 +727,11 @@ public class SharelibPlugin: CAPPlugin, CAPBridgedPlugin {
 
     @objc func pickFiles(_ call: CAPPluginCall) {
         DispatchQueue.main.async { [weak self] in
-            guard let self = self, let presenter = self.bridge?.viewController else {
+            guard let self = self, let rootVC = self.bridge?.viewController else {
                 call.reject("视图控制器不可用")
                 return
             }
+            let presenter = Self.topMostViewController(from: rootVC)
             self.pendingPickCall = call
             let mime = (call.getString("mimeType") ?? "*/*").lowercased()
             let types: [UTType]
@@ -739,13 +740,33 @@ public class SharelibPlugin: CAPPlugin, CAPBridgedPlugin {
             } else if mime.hasPrefix("video/") {
                 types = [.movie, .video]
             } else {
-                types = [.item]
+                types = [.item, .data, .content]
             }
-            let picker = UIDocumentPickerViewController(forOpeningContentTypes: types, asCopy: false)
+            // asCopy: true avoids iOS security-scoped / document-provider crashes and guarantees
+            // readable local files for QUIC zero-copy FD transfer.
+            let picker = UIDocumentPickerViewController(forOpeningContentTypes: types, asCopy: true)
             picker.allowsMultipleSelection = true
             picker.delegate = self
+            if let popover = picker.popoverPresentationController {
+                popover.sourceView = presenter.view
+                popover.sourceRect = CGRect(
+                    x: presenter.view.bounds.midX,
+                    y: presenter.view.bounds.midY,
+                    width: 1,
+                    height: 1
+                )
+                popover.permittedArrowDirections = []
+            }
             presenter.present(picker, animated: true)
         }
+    }
+
+    private static func topMostViewController(from root: UIViewController) -> UIViewController {
+        var current = root
+        while let presented = current.presentedViewController, !presented.isBeingDismissed {
+            current = presented
+        }
+        return current
     }
 
     @objc func openLocalFile(_ call: CAPPluginCall) {
@@ -955,21 +976,39 @@ extension SharelibPlugin: UIDocumentPickerDelegate, UIDocumentInteractionControl
         guard let call = pendingPickCall else { return }
         pendingPickCall = nil
 
+        let pickedDir = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask).first?
+            .appendingPathComponent("SuperLinkPicked/\(UUID().uuidString)", isDirectory: true)
+        if let pickedDir = pickedDir {
+            try? FileManager.default.createDirectory(at: pickedDir, withIntermediateDirectories: true)
+        }
+
         var list: [[String: Any]] = []
         for url in urls {
             let accessed = url.startAccessingSecurityScopedResource()
             defer {
                 if accessed { url.stopAccessingSecurityScopedResource() }
             }
+
+            var finalURL = url
+            if let pickedDir = pickedDir {
+                let dest = pickedDir.appendingPathComponent(url.lastPathComponent.isEmpty ? UUID().uuidString : url.lastPathComponent)
+                if FileManager.default.fileExists(atPath: dest.path) {
+                    try? FileManager.default.removeItem(at: dest)
+                }
+                if (try? FileManager.default.copyItem(at: url, to: dest)) != nil {
+                    finalURL = dest
+                }
+            }
+
             var size: Int64 = 0
-            if let attrs = try? FileManager.default.attributesOfItem(atPath: url.path),
+            if let attrs = try? FileManager.default.attributesOfItem(atPath: finalURL.path),
                let sz = attrs[.size] as? NSNumber {
                 size = sz.int64Value
             }
-            let mime = UTType(filenameExtension: url.pathExtension)?.preferredMIMEType ?? "application/octet-stream"
+            let mime = UTType(filenameExtension: finalURL.pathExtension)?.preferredMIMEType ?? "application/octet-stream"
             list.append([
-                "uri": url.absoluteString,
-                "name": url.lastPathComponent,
+                "uri": finalURL.absoluteString,
+                "name": finalURL.lastPathComponent,
                 "size": size,
                 "mimeType": mime
             ])
