@@ -122,10 +122,11 @@ function handleTabClick(path: string) {
   left: 16px;
   right: 16px;
   bottom: calc(12px + env(safe-area-inset-bottom, 0px));
-  z-index: 30;
+  z-index: 35;
   display: flex;
   justify-content: center;
   pointer-events: none;
+  touch-action: manipulation;
 }
 
 /* 玻璃胶囊主体：高透毛玻璃 + 内外双层光影模拟曲面边缘质感 */
@@ -190,6 +191,7 @@ function handleTabClick(path: string) {
   cursor: pointer;
   user-select: none;
   outline: none;
+  touch-action: manipulation;
   -webkit-tap-highlight-color: transparent;
   transition:
     color 0.2s ease,

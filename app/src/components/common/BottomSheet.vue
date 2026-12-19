@@ -31,6 +31,7 @@ useBackInterceptor(toRef(props, 'opened'), handleClose)
   <k-sheet
     :opened="opened"
     class="w-full max-w-xl mx-auto right-0 rounded-t-[28px] z-50 shadow-2xl pb-safe"
+    :class="{ '!pointer-events-none': !opened }"
     @backdropclick="handleClose"
   >
     <div class="pt-3 pb-1.5 flex justify-center">

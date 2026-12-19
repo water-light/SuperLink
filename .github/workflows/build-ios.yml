@@ -101,6 +101,7 @@ jobs:
           rm -rf build/Payload build/SuperLink-ios-unsigned.ipa
           mkdir -p build/Payload
           cp -R build/Build/Products/Release-iphoneos/App.app build/Payload/App.app
+          ls -la build/Payload/App.app/PlugIns
           cd build
           zip -r -y SuperLink-ios-unsigned.ipa Payload
 

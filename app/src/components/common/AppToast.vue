@@ -13,7 +13,8 @@ const uiStore = useUiStore()
     <k-toast
       :opened="uiStore.toastOpened"
       position="center"
-      class="relative w-auto max-w-sm rounded-2xl shadow-xl pointer-events-auto"
+      class="relative w-auto max-w-sm rounded-2xl shadow-xl"
+      :class="uiStore.toastOpened ? 'pointer-events-auto' : '!pointer-events-none'"
     >
       <div class="text-sm font-medium text-center px-1">{{ uiStore.toastMessage }}</div>
     </k-toast>

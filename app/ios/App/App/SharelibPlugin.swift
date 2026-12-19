@@ -59,11 +59,22 @@ public class SharelibPlugin: CAPPlugin, CAPBridgedPlugin {
     private var currentConfig = MDNSLocalConfig()
 
     // Clipboard sync state
+    private static let globalSuppressLock = NSLock()
+    private static var globalClipboardSuppressUntil = Date.distantPast
     private var clipboardAutoSync = true
     private var lastClipboardText = ""
     private var clipboardSuppressUntil = Date.distantPast
     private var pasteboardObserver: NSObjectProtocol?
     private var becomeActiveObserver: NSObjectProtocol?
+
+    public static func suppressClipboardAutoSync(seconds: TimeInterval) {
+        globalSuppressLock.lock()
+        let next = Date().addingTimeInterval(seconds)
+        if next > globalClipboardSuppressUntil {
+            globalClipboardSuppressUntil = next
+        }
+        globalSuppressLock.unlock()
+    }
 
     // Native file picker & preview state
     private var pendingPickCall: CAPPluginCall?
@@ -801,12 +812,21 @@ public class SharelibPlugin: CAPPlugin, CAPBridgedPlugin {
     }
 
     private func checkSystemClipboardChange() {
+        Self.globalSuppressLock.lock()
+        let globallySuppressed = Date() < Self.globalClipboardSuppressUntil
+        Self.globalSuppressLock.unlock()
+
         stateLock.lock()
         let enabled = clipboardAutoSync
-        let suppressed = Date() < clipboardSuppressUntil
+        let suppressed = globallySuppressed || Date() < clipboardSuppressUntil
         let prev = lastClipboardText
         stateLock.unlock()
         guard enabled, !suppressed else { return }
+
+        // Never treat our own Share Extension handoff packet as a clipboard text sync
+        if UIPasteboard.general.data(forPasteboardType: ShareReceivePlugin.pasteboardManifestType) != nil {
+            return
+        }
 
         guard UIPasteboard.general.hasStrings,
               let text = UIPasteboard.general.string?.trimmingCharacters(in: .whitespacesAndNewlines),
