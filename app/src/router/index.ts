@@ -1,5 +1,7 @@
 import { ref } from 'vue'
 import { createRouter, createWebHashHistory, type RouteRecordRaw } from 'vue-router'
+import HomeView from '@/views/home/HomeView.vue'
+import PeerView from '@/views/peer/PeerView.vue'
 import { HOME_PATH } from './tabs'
 
 // 1. 扩展 RouteMeta 类型，确保全局强类型提示
@@ -25,14 +27,14 @@ const routes: RouteRecordRaw[] = [
   {
     path: '/',
     name: 'HomeView',
-    component: () => import('@/views/home/HomeView.vue'),
+    component: HomeView,
     redirect: HOME_PATH,
     meta: { keepAlive: true },
     children: [
       {
         path: 'peer',
         name: 'PeerView',
-        component: () => import('@/views/peer/PeerView.vue'),
+        component: PeerView,
         meta: { title: '设备发现', isRootTab: true, keepAlive: true },
       },
       {

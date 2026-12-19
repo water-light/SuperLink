@@ -6,6 +6,7 @@ on:
     branches: [main, master]
     paths:
       - "share_lib/**"
+      - "app/index.html"
       - "app/src/**"
       - "app/ios/**"
       - "app/package.json"
@@ -55,15 +56,28 @@ jobs:
           npm run build
           npx cap sync ios
 
-      - name: Strip dev server.url from iOS capacitor.config.json
+      - name: Prepare iOS offline capacitor.config.json & strip crossorigin for WKWebView
         working-directory: app/ios/App/App
         run: |
           node -e '
             const fs = require("fs");
             const cfg = JSON.parse(fs.readFileSync("capacitor.config.json", "utf8"));
             delete cfg.server;
+            cfg.ios = Object.assign({}, cfg.ios, {
+              backgroundColor: "#f4f6fb",
+              webContentsDebuggingEnabled: true
+            });
             fs.writeFileSync("capacitor.config.json", JSON.stringify(cfg, null, 2) + "\n");
+
+            const idxPath = "public/index.html";
+            if (fs.existsSync(idxPath)) {
+              const html = fs.readFileSync(idxPath, "utf8").replace(/\s+crossorigin\b/g, "");
+              fs.writeFileSync(idxPath, html);
+            }
           '
+          cat capacitor.config.json
+          echo "--- public/index.html ---"
+          cat public/index.html
 
       - name: Build unsigned iOS App with xcodebuild
         working-directory: app/ios/App

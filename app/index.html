@@ -11,6 +11,49 @@
   </head>
   <body>
     <div id="app"></div>
+    <script>
+      (function () {
+        var shown = false
+        function showBootDiag(title, detail) {
+          var root = document.getElementById('app')
+          if (shown || (root && root.childElementCount > 0)) return
+          shown = true
+          var box = document.createElement('div')
+          box.style.cssText =
+            'position:fixed;inset:0;z-index:99999;padding:56px 20px 24px;overflow:auto;' +
+            'background:#f4f6fb;color:#0f172a;font-family:-apple-system,BlinkMacSystemFont,sans-serif;font-size:13px;line-height:1.5;'
+          box.innerHTML =
+            '<h2 style="margin:0 0 8px;font-size:18px;color:#dc2626;">SuperLink 启动异常</h2>' +
+            '<p style="margin:0 0 12px;color:#475569;">' +
+            title +
+            '</p>' +
+            '<pre style="white-space:pre-wrap;word-break:break-all;background:#fff;border:1px solid #cbd5e1;border-radius:12px;padding:12px;">' +
+            String(detail || '').replace(/[<>&]/g, function (c) {
+              return { '<': '&lt;', '>': '&gt;', '&': '&amp;' }[c] || c
+            }) +
+            '\n\nURL: ' +
+            location.href +
+            '\nUA: ' +
+            navigator.userAgent +
+            '</pre>' +
+            '<button onclick="location.reload()" style="margin-top:14px;padding:10px 18px;border:none;border-radius:10px;background:#007aff;color:#fff;font-size:14px;">重新加载</button>'
+          document.body.appendChild(box)
+        }
+        window.addEventListener('error', function (e) {
+          showBootDiag('运行时错误', (e && (e.message || (e.error && e.error.stack))) || 'Unknown error')
+        })
+        window.addEventListener('unhandledrejection', function (e) {
+          var r = e && e.reason
+          showBootDiag('未捕获 Promise 异常', (r && (r.stack || r.message)) || String(r))
+        })
+        setTimeout(function () {
+          var root = document.getElementById('app')
+          if (!root || root.childElementCount === 0) {
+            showBootDiag('前端界面未能在 5 秒内挂载', 'readyState=' + document.readyState)
+          }
+        }, 5000)
+      })()
+    </script>
     <script type="module" src="/src/main.ts"></script>
   </body>
 </html>
