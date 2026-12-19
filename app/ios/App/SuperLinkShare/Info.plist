@@ -20,6 +20,12 @@
 	<string>$(MARKETING_VERSION)</string>
 	<key>CFBundleVersion</key>
 	<string>$(CURRENT_PROJECT_VERSION)</string>
+	<key>NSLocalNetworkUsageDescription</key>
+	<string>SuperLink 需要访问本地网络，用于发现同局域网设备并通过 QUIC 高速发送图片与文件。</string>
+	<key>NSBonjourServices</key>
+	<array>
+		<string>_superlink._udp</string>
+	</array>
 	<key>NSExtension</key>
 	<dict>
 		<key>NSExtensionAttributes</key>

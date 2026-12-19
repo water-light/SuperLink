@@ -22,6 +22,7 @@
 		A1B2C3D40000000000000006 /* ShareReceivePlugin.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1B2C3D40000000000000005 /* ShareReceivePlugin.swift */; };
 		B1B2C3D40000000000000004 /* ShareViewController.swift in Sources */ = {isa = PBXBuildFile; fileRef = B1B2C3D40000000000000001 /* ShareViewController.swift */; };
 		B1B2C3D40000000000000005 /* SuperLinkShare.appex in Embed Foundation Extensions */ = {isa = PBXBuildFile; fileRef = B1B2C3D40000000000000003 /* SuperLinkShare.appex */; settings = {ATTRIBUTES = (RemoveHeadersOnCopy, ); }; };
+		B1B2C3D40000000000000011 /* Sharelib.xcframework in Frameworks */ = {isa = PBXBuildFile; fileRef = A1B2C3D40000000000000003 /* Sharelib.xcframework */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXContainerItemProxy section */
@@ -82,6 +83,7 @@
 			isa = PBXFrameworksBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
+				B1B2C3D40000000000000011 /* Sharelib.xcframework in Frameworks */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -450,6 +452,10 @@
 				APPLICATION_EXTENSION_API_ONLY = YES;
 				CODE_SIGN_STYLE = Automatic;
 				CURRENT_PROJECT_VERSION = 1;
+				FRAMEWORK_SEARCH_PATHS = (
+					"$(inherited)",
+					"$(PROJECT_DIR)/../../lib",
+				);
 				GENERATE_INFOPLIST_FILE = NO;
 				INFOPLIST_FILE = SuperLinkShare/Info.plist;
 				IPHONEOS_DEPLOYMENT_TARGET = 16.0;
@@ -474,6 +480,10 @@
 				APPLICATION_EXTENSION_API_ONLY = YES;
 				CODE_SIGN_STYLE = Automatic;
 				CURRENT_PROJECT_VERSION = 1;
+				FRAMEWORK_SEARCH_PATHS = (
+					"$(inherited)",
+					"$(PROJECT_DIR)/../../lib",
+				);
 				GENERATE_INFOPLIST_FILE = NO;
 				INFOPLIST_FILE = SuperLinkShare/Info.plist;
 				IPHONEOS_DEPLOYMENT_TARGET = 16.0;
