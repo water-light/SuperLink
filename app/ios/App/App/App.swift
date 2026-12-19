@@ -1,21 +1,3 @@
-import SwiftUI
-import Capacitor
-
-@main
-struct CapacitorApp: App {
-    @UIApplicationDelegateAdaptor(AppDelegate.self) var appDelegate
-
-    var body: some Scene {
-        WindowGroup {
-            CapacitorView()
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
-                .ignoresSafeArea()
-                .onOpenURL { url in
-                    SceneDelegateProxy.shared.handle(openURL: url)
-                }
-                .onContinueUserActivity(NSUserActivityTypeBrowsingWeb) { activity in
-                    SceneDelegateProxy.shared.handle(userActivity: activity)
-                }
-        }
-    }
-}
+// Entry point moved to @main AppDelegate (UIKit UIScene lifecycle) for direct
+// UIWindow + CAPBridgeViewController mounting across iOS 16 through iOS 26+.
+import Foundation
