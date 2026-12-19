@@ -61,6 +61,15 @@ type NavTab = 'peers' | 'transfers' | 'clipboard' | 'diagnostics'
 
 const deviceStore = useDeviceStore()
 const activeTab = ref<NavTab>('peers')
+const mainScrollRef = ref<HTMLElement | null>(null)
+
+function selectTab(tab: NavTab) {
+  activeTab.value = tab
+  if (tab === 'clipboard') {
+    unreadClipboardCount.value = 0
+  }
+  mainScrollRef.value?.scrollTo({ top: 0 })
+}
 
 const toastMessage = ref('')
 let toastTimer: ReturnType<typeof setTimeout> | null = null
@@ -879,8 +888,10 @@ onUnmounted(() => {
         <button
           type="button"
           class="nav-item"
+          draggable="false"
           :class="{ active: activeTab === 'peers' }"
-          @click="activeTab = 'peers'"
+          @pointerdown.left="selectTab('peers')"
+          @click="selectTab('peers')"
         >
           <Radar :size="17" />
           <span>附近设备</span>
@@ -890,8 +901,10 @@ onUnmounted(() => {
         <button
           type="button"
           class="nav-item"
+          draggable="false"
           :class="{ active: activeTab === 'transfers' }"
-          @click="activeTab = 'transfers'"
+          @pointerdown.left="selectTab('transfers')"
+          @click="selectTab('transfers')"
         >
           <HardDriveUpload :size="17" />
           <span>文件传输</span>
@@ -903,8 +916,10 @@ onUnmounted(() => {
         <button
           type="button"
           class="nav-item"
+          draggable="false"
           :class="{ active: activeTab === 'clipboard' }"
-          @click="activeTab = 'clipboard'; unreadClipboardCount = 0"
+          @pointerdown.left="selectTab('clipboard')"
+          @click="selectTab('clipboard')"
         >
           <Clipboard :size="17" />
           <span>剪贴板互传</span>
@@ -914,8 +929,10 @@ onUnmounted(() => {
         <button
           type="button"
           class="nav-item"
+          draggable="false"
           :class="{ active: activeTab === 'diagnostics' }"
-          @click="activeTab = 'diagnostics'"
+          @pointerdown.left="selectTab('diagnostics')"
+          @click="selectTab('diagnostics')"
         >
           <Terminal :size="17" />
           <span>关于与 mDNS 测试</span>
@@ -942,7 +959,7 @@ onUnmounted(() => {
     </aside>
 
     <!-- 主内容区 -->
-    <main class="main">
+    <main ref="mainScrollRef" class="main">
       <!-- Tab 1: 附近设备 -->
       <section v-if="activeTab === 'peers'">
         <div class="page-header">
