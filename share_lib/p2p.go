@@ -2,6 +2,7 @@ package sharelib
 
 import (
 	"context"
+	"crypto/rand"
 	"encoding/base64"
 	"encoding/json"
 	"errors"
@@ -354,7 +355,7 @@ func (n *QUICNode) startP2PKeepaliveLocked(demux *p2pPacketConn) {
 	n.mu.Unlock()
 
 	go func() {
-		ticker := time.NewTicker(10 * time.Second)
+		ticker := time.NewTicker(5 * time.Second)
 		defer ticker.Stop()
 
 		// Auto-stop keepalive after 10 minutes so idle apps don't drain battery.
@@ -362,7 +363,7 @@ func (n *QUICNode) startP2PKeepaliveLocked(demux *p2pPacketConn) {
 		defer maxTimer.Stop()
 
 		var srvAddrs []*net.UDPAddr
-		for _, s := range defaultSTUNServers[:2] {
+		for _, s := range defaultSTUNServers {
 			if a, err := net.ResolveUDPAddr("udp4", s); err == nil {
 				srvAddrs = append(srvAddrs, a)
 			}
@@ -377,6 +378,7 @@ func (n *QUICNode) startP2PKeepaliveLocked(demux *p2pPacketConn) {
 				return
 			case <-ticker.C:
 				var txID [12]byte
+				_, _ = rand.Read(txID[:])
 				req := buildSTUNBindingRequest(txID)
 				for _, a := range srvAddrs {
 					_ = demux.SendRawUDP(a, req)
@@ -416,13 +418,27 @@ func (n *QUICNode) ConnectP2P(remoteToken string, timeoutMs int) (string, error)
 	return n.connectOrPunchP2P(remoteToken, timeoutMs, false)
 }
 
-// PunchP2P performs active bidirectional UDP hole-punching (sending SLP2PING bursts every 150ms
-// while racing QUIC handshakes against the peer's candidates) for double-NAT scenarios.
+// PunchP2P performs active bidirectional UDP hole-punching (sending authenticated SLP2PING bursts,
+// IPv6 firewall pinholes, symmetric port-prediction spray, mutual-TLS inbound handoff, and staggered
+// QUIC handshake racing) for double-NAT scenarios.
 func (n *QUICNode) PunchP2P(remoteToken string, durationMs int) (string, error) {
 	if durationMs <= 0 {
-		durationMs = 8000
+		durationMs = 25000
 	}
 	return n.connectOrPunchP2P(remoteToken, durationMs, true)
+}
+
+// CancelP2PPunch cancels an in-progress ConnectP2P or PunchP2P operation.
+func (n *QUICNode) CancelP2PPunch() bool {
+	n.mu.Lock()
+	cancel := n.p2pPunchCancel
+	n.p2pPunchCancel = nil
+	n.mu.Unlock()
+	if cancel != nil {
+		cancel()
+		return true
+	}
+	return false
 }
 
 func (n *QUICNode) connectOrPunchP2P(remoteToken string, timeoutMs int, activePunch bool) (string, error) {
@@ -431,13 +447,13 @@ func (n *QUICNode) connectOrPunchP2P(remoteToken string, timeoutMs int, activePu
 		return "", err
 	}
 	if timeoutMs <= 0 {
-		timeoutMs = 6000
+		timeoutMs = 6500
 	}
 	if timeoutMs < 1500 {
 		timeoutMs = 1500
 	}
-	if timeoutMs > 20000 {
-		timeoutMs = 20000
+	if timeoutMs > 30000 {
+		timeoutMs = 30000
 	}
 
 	// Ensure local dual-stack server transport exists so outbound QUIC dials & UDP punches
@@ -452,9 +468,19 @@ func (n *QUICNode) connectOrPunchP2P(remoteToken string, timeoutMs int, activePu
 	n.mu.Lock()
 	tr := n.serverTransport
 	demux := n.serverDemux
+	selfTLS, localFP, certErr := n.ensureCertLocked()
 	n.mu.Unlock()
+	if certErr != nil {
+		return "", certErr
+	}
 	if tr == nil || demux == nil {
 		return "", errors.New("QUIC server transport not initialized")
+	}
+
+	remoteFP := strings.ToLower(strings.TrimSpace(ticket.CertFP))
+	remoteFP16 := remoteFP
+	if len(remoteFP16) > 16 {
+		remoteFP16 = remoteFP16[:16]
 	}
 
 	cands := make([]P2PCandidate, len(ticket.Candidates))
@@ -466,37 +492,92 @@ func (n *QUICNode) connectOrPunchP2P(remoteToken string, timeoutMs int, activePu
 	ctx, cancel := context.WithTimeout(context.Background(), time.Duration(timeoutMs)*time.Millisecond)
 	defer cancel()
 
-	// Fire SLP2 UDP punch bursts to NAT candidates (stun/upnp) in the background so both NATs
-	// open pinholes on the shared UDP port.
+	// Register canceller & mutual-TLS inbound waiter so if the peer punches into OUR server
+	// (e.g. Symmetric 4G phone dialing our Cone Wi-Fi PC), we immediately win with that exact conn!
+	inboundCh := make(chan *quic.Conn, 1)
+	n.mu.Lock()
+	if n.p2pPunchCancel != nil {
+		n.p2pPunchCancel()
+	}
+	n.p2pPunchCancel = cancel
+	n.p2pInboundWaiters[remoteFP] = inboundCh
+	n.mu.Unlock()
+
+	defer func() {
+		n.mu.Lock()
+		if cur, ok := n.p2pInboundWaiters[remoteFP]; ok && cur == inboundCh {
+			delete(n.p2pInboundWaiters, remoteFP)
+		}
+		n.p2pPunchCancel = nil
+		n.mu.Unlock()
+	}()
+
+	pingFrame := demux.buildPingFrame()
+
+	// Build punch targets: ALWAYS punch ipv6, upnp, stun (opens router IPv6 SPI firewall,
+	// Windows Firewall stateful pinhole, AND IPv4 NAT pinhole on the exact shared UDP port).
 	punchStop := make(chan struct{})
 	defer close(punchStop)
 	if activePunch {
 		demux.DrainPunchEvents()
 	}
 	go func() {
-		var natTargets []*net.UDPAddr
+		var primaryTargets []*net.UDPAddr
+		var sprayTargets []*net.UDPAddr
+		seenTarget := make(map[string]struct{})
+
 		for _, c := range cands {
-			if c.Type == "stun" || c.Type == "upnp" || activePunch {
+			if c.Type == "stun" || c.Type == "upnp" || c.Type == "ipv6" || activePunch {
 				if u, err := net.ResolveUDPAddr("udp", c.Addr); err == nil {
-					natTargets = append(natTargets, u)
+					nu := normalizeUDPAddr(u)
+					k := nu.String()
+					if _, dup := seenTarget[k]; !dup {
+						seenTarget[k] = struct{}{}
+						primaryTargets = append(primaryTargets, nu)
+					}
+					// Prepare adjacent-port prediction spray for symmetric NAT port drift.
+					if activePunch && c.Type == "stun" && nu.IP.To4() != nil && nu.Port > 1024 {
+						for delta := -8; delta <= 40; delta++ {
+							if delta == 0 {
+								continue
+							}
+							p := nu.Port + delta
+							if p <= 1024 || p > 65535 {
+								continue
+							}
+							sprayTargets = append(sprayTargets, &net.UDPAddr{IP: nu.IP, Port: p})
+						}
+					}
 				}
 			}
 		}
-		if len(natTargets) == 0 {
+		if len(primaryTargets) == 0 {
 			return
 		}
-		interval := 250 * time.Millisecond
+
+		interval := 220 * time.Millisecond
 		if activePunch {
-			interval = 120 * time.Millisecond
+			interval = 140 * time.Millisecond
 		}
-		sendBurst := func() {
-			for _, u := range natTargets {
-				_ = demux.SendRawUDP(u, slp2PingFrame)
+		sendPrimary := func() {
+			for _, u := range primaryTargets {
+				_ = demux.SendRawUDP(u, pingFrame)
 			}
 		}
-		sendBurst()
+		sendSpray := func() {
+			for _, u := range sprayTargets {
+				_ = demux.SendRawUDP(u, pingFrame)
+			}
+		}
+
+		sendPrimary()
+		if activePunch && strings.EqualFold(ticket.NATType, "symmetric") && len(sprayTargets) > 0 {
+			sendSpray()
+		}
+
 		t := time.NewTicker(interval)
 		defer t.Stop()
+		tickCount := 0
 		for {
 			select {
 			case <-punchStop:
@@ -504,29 +585,123 @@ func (n *QUICNode) connectOrPunchP2P(remoteToken string, timeoutMs int, activePu
 			case <-ctx.Done():
 				return
 			case <-t.C:
-				sendBurst()
+				tickCount++
+				sendPrimary()
+				// Spray predicted adjacent ports every ~2.1s in activePunch mode (covers sequential CGNAT drift).
+				if activePunch && len(sprayTargets) > 0 && tickCount%15 == 0 {
+					sendSpray()
+				}
 			}
 		}
 	}()
 
 	type dialAttempt struct {
-		cand  P2PCandidate
-		conn  *quic.Conn
-		rttMs float64
-		err   error
+		cand      P2PCandidate
+		conn      *quic.Conn
+		rttMs     float64
+		isInbound bool
+		err       error
 	}
 
-	winCh := make(chan dialAttempt, len(cands)+2)
+	winCh := make(chan dialAttempt, len(cands)+4)
 	var (
-		wg       sync.WaitGroup
-		lastErr  error
-		errMu    sync.Mutex
-		triedCnt = len(cands)
+		wg               sync.WaitGroup
+		lastErr          error
+		errMu            sync.Mutex
+		punchPktsRecv    int
+		punchStatsMu     sync.Mutex
+		triedCnt         = len(cands)
+		peerIsTieWinner  = localFP > remoteFP // Deterministic stagger avoids dual QUIC Initial collision
 	)
 
-	tlsConf := clientTLSConfigWithPin(ticket.CertFP)
+	tlsConf := clientTLSConfigWithPinAndSelf(remoteFP, selfTLS.Certificates)
 
-	// Happy Eyeballs concurrent racing with slight staggering by tier (lan -> ipv6 -> upnp -> stun).
+	// Watcher 1: Inbound Mutual-TLS QUIC acceptance (if peer successfully punched into US!).
+	wg.Add(1)
+	go func() {
+		defer wg.Done()
+		select {
+		case <-ctx.Done():
+			return
+		case inConn := <-inboundCh:
+			if inConn == nil {
+				return
+			}
+			remAddr := normalizeRemoteAddrString(inConn.RemoteAddr())
+			select {
+			case winCh <- dialAttempt{
+				cand:      P2PCandidate{Type: "punch", Addr: remAddr},
+				conn:      inConn,
+				rttMs:     1,
+				isInbound: true,
+			}:
+			default:
+			}
+		}
+	}()
+
+	// Watcher 2: Active SLP2PING / SLP2PONG pinhole detector -> immediately dials the live source IP:port!
+	wg.Add(1)
+	go func() {
+		defer wg.Done()
+		triedDynamic := make(map[string]time.Time)
+		for {
+			select {
+			case <-ctx.Done():
+				return
+			case ev := <-demux.PunchEvents():
+				if ev.from == nil {
+					continue
+				}
+				// If packet carried a fingerprint prefix, ignore unrelated peers.
+				if ev.peerFP16 != "" && ev.peerFP16 != remoteFP16 {
+					continue
+				}
+				punchStatsMu.Lock()
+				punchPktsRecv++
+				punchStatsMu.Unlock()
+
+				addrStr := ev.from.String()
+				if lastTry, seen := triedDynamic[addrStr]; seen && time.Since(lastTry) < 2200*time.Millisecond {
+					continue
+				}
+				triedDynamic[addrStr] = time.Now()
+
+				go func(u *net.UDPAddr, a string) {
+					// Slight stagger for one side so both peers don't collide Initial packets on the same pinhole.
+					if peerIsTieWinner {
+						select {
+						case <-time.After(220 * time.Millisecond):
+						case <-ctx.Done():
+							return
+						}
+					}
+					dCtx, dCancel := context.WithTimeout(ctx, 4200*time.Millisecond)
+					defer dCancel()
+					t0 := time.Now()
+					conn, err := tr.Dial(dCtx, u, tlsConf.Clone(), highPerfQUICConfig())
+					if err == nil && conn != nil {
+						rtt := round2(float64(time.Since(t0).Microseconds()) / 1000.0)
+						select {
+						case winCh <- dialAttempt{
+							cand:  P2PCandidate{Type: "punch", Addr: a},
+							conn:  conn,
+							rttMs: rtt,
+						}:
+						default:
+							_ = conn.CloseWithError(0, "lost race")
+						}
+					} else if err != nil {
+						errMu.Lock()
+						lastErr = err
+						errMu.Unlock()
+					}
+				}(ev.from, addrStr)
+			}
+		}
+	}()
+
+	// Happy Eyeballs concurrent racing across advertised candidates.
 	for _, cand := range cands {
 		wg.Add(1)
 		go func(c P2PCandidate) {
@@ -544,6 +719,8 @@ func (n *QUICNode) connectOrPunchP2P(remoteToken string, timeoutMs int, activePu
 				default: // stun
 					delay = 320 * time.Millisecond
 				}
+			} else if peerIsTieWinner {
+				delay = 350 * time.Millisecond
 			}
 			if delay > 0 {
 				timer := time.NewTimer(delay)
@@ -562,12 +739,13 @@ func (n *QUICNode) connectOrPunchP2P(remoteToken string, timeoutMs int, activePu
 				errMu.Unlock()
 				return
 			}
+			remoteUDP = normalizeUDPAddr(remoteUDP)
 
-			// In activePunch mode, retry dialing every 700ms until timeout so we catch the moment
-			// the peer's NAT opens its pinhole.
+			// Use generous 4.2s per-attempt QUIC handshake timeout so NAT hole-punching
+			// never aborts a valid handshake mid-flight!
 			attempts := 1
 			if activePunch {
-				attempts = 8
+				attempts = 6
 			}
 			for attempt := 0; attempt < attempts; attempt++ {
 				if ctx.Err() != nil {
@@ -576,7 +754,7 @@ func (n *QUICNode) connectOrPunchP2P(remoteToken string, timeoutMs int, activePu
 				attemptCtx := ctx
 				var attemptCancel context.CancelFunc
 				if activePunch {
-					attemptCtx, attemptCancel = context.WithTimeout(ctx, 1800*time.Millisecond)
+					attemptCtx, attemptCancel = context.WithTimeout(ctx, 4200*time.Millisecond)
 				}
 				t0 := time.Now()
 				conn, err := tr.Dial(attemptCtx, remoteUDP, tlsConf.Clone(), highPerfQUICConfig())
@@ -597,58 +775,18 @@ func (n *QUICNode) connectOrPunchP2P(remoteToken string, timeoutMs int, activePu
 				errMu.Unlock()
 				// Abort immediately on certificate fingerprint mismatch (security violation!).
 				if err != nil && strings.Contains(err.Error(), "fingerprint mismatch") {
+					cancel()
 					return
 				}
 				if activePunch && ctx.Err() == nil {
 					select {
-					case <-time.After(350 * time.Millisecond):
+					case <-time.After(450 * time.Millisecond):
 					case <-ctx.Done():
 						return
 					}
 				}
 			}
 		}(cand)
-	}
-
-	// If in activePunch mode and we receive an SLP2PING/PONG from a freshly mapped peer address
-	// that wasn't in the static candidate list (e.g. symmetric port drift), immediately dial it!
-	if activePunch {
-		wg.Add(1)
-		go func() {
-			defer wg.Done()
-			triedDynamic := make(map[string]struct{})
-			for {
-				select {
-				case <-ctx.Done():
-					return
-				case ev := <-demux.PunchEvents():
-					if ev.from == nil {
-						continue
-					}
-					addrStr := ev.from.String()
-					if _, seen := triedDynamic[addrStr]; seen {
-						continue
-					}
-					triedDynamic[addrStr] = struct{}{}
-					go func(u *net.UDPAddr, a string) {
-						t0 := time.Now()
-						conn, err := tr.Dial(ctx, u, tlsConf.Clone(), highPerfQUICConfig())
-						if err == nil && conn != nil {
-							rtt := round2(float64(time.Since(t0).Microseconds()) / 1000.0)
-							select {
-							case winCh <- dialAttempt{
-								cand:  P2PCandidate{Type: "punch", Addr: a},
-								conn:  conn,
-								rttMs: rtt,
-							}:
-							default:
-								_ = conn.CloseWithError(0, "lost race")
-							}
-						}
-					}(ev.from, addrStr)
-				}
-			}
-		}()
 	}
 
 	doneCh := make(chan struct{})
@@ -682,7 +820,7 @@ func (n *QUICNode) connectOrPunchP2P(remoteToken string, timeoutMs int, activePu
 		for {
 			select {
 			case extra := <-winCh:
-				if extra.conn != nil {
+				if extra.conn != nil && !extra.isInbound {
 					_ = extra.conn.CloseWithError(0, "lost race")
 				}
 			default:
@@ -698,16 +836,31 @@ func (n *QUICNode) connectOrPunchP2P(remoteToken string, timeoutMs int, activePu
 			errMsg = lastErr.Error()
 		}
 		errMu.Unlock()
-		return "", fmt.Errorf("P2P connect failed (%d candidates tried): %s", triedCnt, errMsg)
+
+		punchStatsMu.Lock()
+		gotPunch := punchPktsRecv
+		punchStatsMu.Unlock()
+
+		if strings.Contains(errMsg, "fingerprint mismatch") {
+			return "", fmt.Errorf("P2P connect failed (%d candidates tried): %s", triedCnt, errMsg)
+		}
+
+		diag := fmt.Sprintf("对方NAT=%s, 收到打洞包=%d", ticket.NATType, gotPunch)
+		if gotPunch == 0 {
+			diag += "（请确认双方已互发最新SL1口令并在25秒内同时点打洞；若开启了梯子/代理TUN或双方均为对称NAT，请关闭代理UDP转发或开启IPv6）"
+		}
+		return "", fmt.Errorf("P2P 打洞超时 [%s]: %s", diag, errMsg)
 	}
 
 	winningAddr := winner.cand.Addr
 	n.mu.Lock()
-	n.pinnedFingerprints[winningAddr] = strings.ToLower(ticket.CertFP)
+	n.pinnedFingerprints[winningAddr] = remoteFP
 	n.mu.Unlock()
-	n.registerOutboundConn(winningAddr, winner.conn, nil, nil)
+	if !winner.isInbound {
+		n.registerOutboundConn(winningAddr, winner.conn, nil, nil)
+	}
 
-	// Measure true QUIC Ping RTT over the newly pinned connection.
+	// Measure true QUIC Ping RTT over the newly pinned bidirectional connection.
 	if pingRTT, err := n.Ping(winningAddr, 2500); err == nil && pingRTT > 0 {
 		winner.rttMs = pingRTT
 	}

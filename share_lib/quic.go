@@ -190,6 +190,8 @@ type QUICNode struct {
 	p2pKeepaliveStop   chan struct{}
 	upnpMapping        *upnpPortMapping
 	pinnedFingerprints map[string]string
+	p2pInboundWaiters  map[string]chan *quic.Conn
+	p2pPunchCancel     context.CancelFunc
 
 	conns           map[string]*quic.Conn
 	activeCancels   map[string]context.CancelFunc
@@ -200,6 +202,7 @@ type QUICNode struct {
 func NewQUICNode() *QUICNode {
 	return &QUICNode{
 		pinnedFingerprints: make(map[string]string),
+		p2pInboundWaiters:  make(map[string]chan *quic.Conn),
 		conns:              make(map[string]*quic.Conn),
 		activeCancels:      make(map[string]context.CancelFunc),
 		inboundSessions:    make(map[string]*inboundFileSession),
@@ -282,6 +285,7 @@ func generateSelfSignedTLSConfig() (*tls.Config, string, error) {
 	}
 	return &tls.Config{
 		Certificates: []tls.Certificate{cert},
+		ClientAuth:   tls.RequestClientCert, // Mutual TLS identity for P2P inbound hole-punch matching
 		NextProtos:   []string{quicALPN},
 		MinVersion:   tls.VersionTLS13,
 	}, fp, nil
@@ -316,8 +320,13 @@ func clientTLSConfig() *tls.Config {
 }
 
 func clientTLSConfigWithPin(expectedFP string) *tls.Config {
+	return clientTLSConfigWithPinAndSelf(expectedFP, nil)
+}
+
+func clientTLSConfigWithPinAndSelf(expectedFP string, selfCerts []tls.Certificate) *tls.Config {
 	want := strings.ToLower(strings.TrimSpace(expectedFP))
 	cfg := &tls.Config{
+		Certificates:       selfCerts,
 		InsecureSkipVerify: true, // Peer-to-peer self-signed certs; verified via SHA-256 pinning for P2P
 		NextProtos:         []string{quicALPN},
 		MinVersion:         tls.VersionTLS13,
@@ -336,6 +345,28 @@ func clientTLSConfigWithPin(expectedFP string) *tls.Config {
 		}
 	}
 	return cfg
+}
+
+func peerCertFingerprint(conn *quic.Conn) string {
+	if conn == nil {
+		return ""
+	}
+	cs := conn.ConnectionState().TLS
+	if len(cs.PeerCertificates) == 0 {
+		return ""
+	}
+	sum := sha256.Sum256(cs.PeerCertificates[0].Raw)
+	return hex.EncodeToString(sum[:])
+}
+
+func normalizeRemoteAddrString(addr net.Addr) string {
+	if addr == nil {
+		return ""
+	}
+	if u, ok := addr.(*net.UDPAddr); ok && u != nil {
+		return normalizeUDPAddr(u).String()
+	}
+	return addr.String()
 }
 
 func tuneUDPBuffers(conn *net.UDPConn) {
@@ -365,7 +396,7 @@ func (n *QUICNode) StartServer(port int) (int, error) {
 		n.mu.Lock()
 	}
 
-	tlsConf, _, err := n.ensureCertLocked()
+	tlsConf, fp, err := n.ensureCertLocked()
 	if err != nil {
 		n.mu.Unlock()
 		return 0, err
@@ -395,7 +426,7 @@ func (n *QUICNode) StartServer(port int) (int, error) {
 	}
 	tuneUDPBuffers(udpConn)
 
-	demux := newP2PPacketConn(udpConn)
+	demux := newP2PPacketConn(udpConn, fp)
 	tr := &quic.Transport{Conn: demux}
 
 	ql, err := tr.Listen(tlsConf, highPerfQUICConfig())
@@ -484,7 +515,10 @@ func (n *QUICNode) acceptLoop(ctx context.Context, ql *quic.Listener) {
 			n.emitError(601, "quic accept error: "+err.Error())
 			return
 		}
-		remote := conn.RemoteAddr().String()
+		remote := normalizeRemoteAddrString(conn.RemoteAddr())
+		peerFP := peerCertFingerprint(conn)
+		var matchedWaiter chan *quic.Conn
+
 		n.mu.Lock()
 		// Register inbound connection in pool so replies back through NAT reuse this
 		// already-open bidirectional QUIC connection without needing a reverse dial.
@@ -497,8 +531,21 @@ func (n *QUICNode) acceptLoop(ctx context.Context, ql *quic.Listener) {
 			default:
 			}
 		}
+		if peerFP != "" {
+			if ch, ok := n.p2pInboundWaiters[peerFP]; ok {
+				matchedWaiter = ch
+				delete(n.p2pInboundWaiters, peerFP)
+			}
+		}
 		l := n.listener
 		n.mu.Unlock()
+
+		if matchedWaiter != nil {
+			select {
+			case matchedWaiter <- conn:
+			default:
+			}
+		}
 		if l != nil {
 			l.OnPeerConnected(remote)
 		}

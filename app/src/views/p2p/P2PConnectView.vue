@@ -60,8 +60,29 @@ const parsedRemote = ref<P2PTicket | null>(null)
 const parseError = ref('')
 const connecting = ref(false)
 const punching = ref(false)
+const punchCountdown = ref(0)
+let punchTimer: ReturnType<typeof setInterval> | null = null
 const connectError = ref('')
 const connectedState = ref<{ result: P2PConnectResult; peer: PeerDevice } | null>(null)
+
+function clearPunchTimer() {
+  if (punchTimer) {
+    clearInterval(punchTimer)
+    punchTimer = null
+  }
+  punchCountdown.value = 0
+}
+
+async function cancelPunch() {
+  clearPunchTimer()
+  if (Capacitor.isNativePlatform()) {
+    try {
+      await Sharelib.p2pCancelPunch()
+    } catch {
+      // ignore
+    }
+  }
+}
 
 const natBadge = computed(() => {
   const nat = (gatherResult.value?.natType || '').toLowerCase()
@@ -321,6 +342,11 @@ async function handleConnect(mode: 'connect' | 'punch') {
   connectError.value = ''
   if (mode === 'punch') {
     punching.value = true
+    clearPunchTimer()
+    punchCountdown.value = 25
+    punchTimer = setInterval(() => {
+      if (punchCountdown.value > 1) punchCountdown.value--
+    }, 1000)
   } else {
     connecting.value = true
   }
@@ -328,7 +354,7 @@ async function handleConnect(mode: 'connect' | 'punch') {
   try {
     const res =
       mode === 'punch'
-        ? await Sharelib.p2pPunch({ remoteToken: raw, durationMs: 9000 })
+        ? await Sharelib.p2pPunch({ remoteToken: raw, durationMs: 25000 })
         : await Sharelib.p2pConnect({ remoteToken: raw, timeoutMs: 6500 })
 
     const peer = deviceStore.addP2PPeer(res)
@@ -337,6 +363,7 @@ async function handleConnect(mode: 'connect' | 'punch') {
   } catch (err) {
     connectError.value = err instanceof Error ? err.message : String(err)
   } finally {
+    clearPunchTimer()
     connecting.value = false
     punching.value = false
   }
@@ -352,7 +379,9 @@ onMounted(() => {
 
 onUnmounted(() => {
   if (parseTimer) clearTimeout(parseTimer)
+  clearPunchTimer()
   if (Capacitor.isNativePlatform()) {
+    void Sharelib.p2pCancelPunch().catch(() => {})
     void Sharelib.p2pStopKeepalive().catch(() => {})
   }
 })
@@ -640,14 +669,23 @@ onUnmounted(() => {
             </button>
 
             <button
+              v-if="!punching"
               type="button"
               class="w-full flex items-center justify-center gap-1.5 py-2.5 rounded-xl bg-violet-500/12 text-violet-600 dark:text-violet-400 text-xs font-semibold active:scale-[0.985] transition-transform disabled:opacity-40"
-              :disabled="!parsedRemote || connecting || punching"
+              :disabled="!parsedRemote || connecting"
               @click="handleConnect('punch')"
             >
-              <Loader2 v-if="punching" class="w-4 h-4 animate-spin" />
-              <Radio v-else class="w-4 h-4" />
-              <span>{{ punching ? '双向 UDP 打洞中 (9s)…' : '双端 NAT 穿透：发起双向 UDP 打洞' }}</span>
+              <Radio class="w-4 h-4" />
+              <span>双端 NAT 穿透：发起双向 UDP 打洞 (25s)</span>
+            </button>
+            <button
+              v-else
+              type="button"
+              class="w-full flex items-center justify-center gap-1.5 py-2.5 rounded-xl bg-red-500/15 text-red-600 dark:text-red-400 text-xs font-semibold active:scale-[0.985] transition-transform"
+              @click="cancelPunch"
+            >
+              <Loader2 class="w-4 h-4 animate-spin" />
+              <span>双向打洞中（剩余 {{ punchCountdown }}s）· 点击停止</span>
             </button>
           </div>
 

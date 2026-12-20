@@ -47,8 +47,27 @@ const parsedRemote = ref<P2PTicket | null>(null)
 const parseError = ref('')
 const connecting = ref(false)
 const punching = ref(false)
+const punchCountdown = ref(0)
+let punchTimer: ReturnType<typeof setInterval> | null = null
 const connectError = ref('')
 const lastConnected = ref<{ result: P2PConnectResult; peer: PeerDevice } | null>(null)
+
+function clearPunchTimer() {
+  if (punchTimer) {
+    clearInterval(punchTimer)
+    punchTimer = null
+  }
+  punchCountdown.value = 0
+}
+
+async function cancelPunch() {
+  clearPunchTimer()
+  try {
+    await SharelibService.P2PCancelPunch()
+  } catch {
+    // ignore
+  }
+}
 
 const natBadge = computed(() => {
   const nat = (gatherResult.value?.natType || '').toLowerCase()
@@ -207,6 +226,12 @@ async function handleConnect(mode: 'connect' | 'punch') {
   connectError.value = ''
   if (mode === 'punch') {
     punching.value = true
+    punchCountdown.value = 25
+    clearPunchTimer()
+    punchCountdown.value = 25
+    punchTimer = setInterval(() => {
+      if (punchCountdown.value > 1) punchCountdown.value--
+    }, 1000)
   } else {
     connecting.value = true
   }
@@ -214,7 +239,7 @@ async function handleConnect(mode: 'connect' | 'punch') {
   try {
     const res =
       mode === 'punch'
-        ? await SharelibService.P2PPunch(raw, 9000)
+        ? await SharelibService.P2PPunch(raw, 25000)
         : await SharelibService.P2PConnect(raw, 6500)
 
     const peer = deviceStore.addP2PPeer(res)
@@ -226,6 +251,7 @@ async function handleConnect(mode: 'connect' | 'punch') {
   } catch (err) {
     connectError.value = err instanceof Error ? err.message : String(err)
   } finally {
+    clearPunchTimer()
     connecting.value = false
     punching.value = false
   }
@@ -237,6 +263,8 @@ onMounted(() => {
 
 onUnmounted(() => {
   if (parseTimer) clearTimeout(parseTimer)
+  clearPunchTimer()
+  void SharelibService.P2PCancelPunch().catch(() => {})
   void SharelibService.P2PStopKeepalive().catch(() => {})
 })
 </script>
@@ -422,14 +450,23 @@ onUnmounted(() => {
               <span>{{ connecting ? '正在并发竞速直连…' : '一键并发竞速直连' }}</span>
             </button>
             <button
+              v-if="!punching"
               type="button"
               class="btn p2p-punch-btn"
-              :disabled="!parsedRemote || connecting || punching"
+              :disabled="!parsedRemote || connecting"
               @click="handleConnect('punch')"
             >
-              <Loader2 v-if="punching" :size="15" class="p2p-spin" />
-              <Radio v-else :size="15" />
-              <span>{{ punching ? '双向打洞中 (9s)…' : '双向 UDP 打洞' }}</span>
+              <Radio :size="15" />
+              <span>双向 UDP 打洞 (25s)</span>
+            </button>
+            <button
+              v-else
+              type="button"
+              class="btn btn-danger"
+              @click="cancelPunch"
+            >
+              <Loader2 :size="15" class="p2p-spin" />
+              <span>打洞中 {{ punchCountdown }}s · 点击停止</span>
             </button>
           </div>
 

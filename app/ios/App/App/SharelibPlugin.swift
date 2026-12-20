@@ -41,6 +41,7 @@ public class SharelibPlugin: CAPPlugin, CAPBridgedPlugin {
         CAPPluginMethod(name: "p2pParseTicket", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "p2pConnect", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "p2pPunch", returnType: CAPPluginReturnPromise),
+        CAPPluginMethod(name: "p2pCancelPunch", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "scanQrCode", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "notifyIncomingMessage", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "setClipboardAutoSync", returnType: CAPPluginReturnPromise),
@@ -838,7 +839,7 @@ public class SharelibPlugin: CAPPlugin, CAPBridgedPlugin {
 
     @objc func p2pPunch(_ call: CAPPluginCall) {
         let remoteToken = (call.getString("remoteToken") ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
-        let durationMs = call.getInt("durationMs") ?? 8000
+        let durationMs = call.getInt("durationMs") ?? 25000
         guard !remoteToken.isEmpty else {
             call.reject("对方连接码不能为空")
             return
@@ -859,6 +860,17 @@ public class SharelibPlugin: CAPPlugin, CAPBridgedPlugin {
             } else {
                 call.reject("P2P 打洞结果解析失败")
             }
+        }
+    }
+
+    @objc func p2pCancelPunch(_ call: CAPPluginCall) {
+        workQueue.async { [weak self] in
+            guard let self = self else { return }
+            self.stateLock.lock()
+            let node = self.quicNode
+            self.stateLock.unlock()
+            let cancelled = node?.cancelP2PPunch() ?? false
+            call.resolve(["cancelled": cancelled])
         }
     }
 

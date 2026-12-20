@@ -49,7 +49,7 @@ func detectLocalNetworkAddrs() (lanIPv4s []string, publicIPv6s []string) {
 					continue
 				}
 				seenV4[s] = struct{}{}
-				if isVirtual {
+				if isVirtual || isCGNATRange(v4) {
 					secondaryV4 = append(secondaryV4, s)
 				} else {
 					primaryV4 = append(primaryV4, s)
@@ -103,6 +103,11 @@ func isLikelyVirtualInterface(name string) bool {
 		}
 	}
 	return false
+}
+
+func isCGNATRange(ip4 net.IP) bool {
+	// 100.64.0.0/10 (RFC 6598 CGNAT, Tailscale, Clash/Mihomo fake-ip TUN)
+	return len(ip4) == 4 && ip4[0] == 100 && ip4[1] >= 64 && ip4[1] <= 127
 }
 
 func isTeredoOr6to4(ip net.IP) bool {

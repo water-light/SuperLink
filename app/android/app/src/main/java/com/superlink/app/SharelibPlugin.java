@@ -955,7 +955,7 @@ public class SharelibPlugin extends Plugin {
     @PluginMethod
     public void p2pPunch(PluginCall call) {
         final String remoteToken = call.getString("remoteToken", "");
-        final int durationMs = call.getInt("durationMs", 8000);
+        final int durationMs = call.getInt("durationMs", 25000);
         if (remoteToken == null || remoteToken.trim().isEmpty()) {
             call.reject("对方连接码不能为空");
             return;
@@ -968,6 +968,20 @@ public class SharelibPlugin extends Plugin {
             } catch (Throwable t) {
                 call.reject("P2P 双向打洞失败: " + t.getMessage(), t instanceof Exception ? (Exception) t : null);
             }
+        });
+    }
+
+    @PluginMethod
+    public void p2pCancelPunch(PluginCall call) {
+        executor.execute(() -> {
+            QUICNode node;
+            synchronized (quicLock) {
+                node = quicNode;
+            }
+            boolean cancelled = node != null && node.cancelP2PPunch();
+            JSObject ret = new JSObject();
+            ret.put("cancelled", cancelled);
+            call.resolve(ret);
         });
     }
 

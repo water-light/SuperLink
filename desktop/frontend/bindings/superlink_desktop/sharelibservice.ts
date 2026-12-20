@@ -101,6 +101,10 @@ export function OpenURL(rawURL: string): $CancellablePromise<void> {
     return $Call.ByID(1716738620, rawURL);
 }
 
+export function P2PCancelPunch(): $CancellablePromise<boolean> {
+    return $Call.ByID(2019158703);
+}
+
 export function P2PCertFingerprint(): $CancellablePromise<string> {
     return $Call.ByID(1013731227);
 }

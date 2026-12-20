@@ -27,8 +27,9 @@ type stunPacket struct {
 }
 
 type punchEvent struct {
-	from *net.UDPAddr
-	kind string // "ping" | "pong"
+	from     *net.UDPAddr
+	kind     string // "ping" | "pong"
+	peerFP16 string // optional 16-hex-char sender TLS fingerprint prefix
 }
 
 // p2pPacketConn wraps a *net.UDPConn as a net.PacketConn shared between quic-go,
@@ -38,7 +39,8 @@ type punchEvent struct {
 // quic-go reads all packets through ReadFrom, guaranteeing clean packet demuxing
 // on Windows, macOS, Linux, Android, and iOS.
 type p2pPacketConn struct {
-	udp *net.UDPConn
+	udp       *net.UDPConn
+	localFP16 string
 
 	mu          sync.Mutex
 	stunWaiters map[[12]byte]chan stunPacket
@@ -46,13 +48,42 @@ type p2pPacketConn struct {
 	lastPunch   map[string]time.Time
 }
 
-func newP2PPacketConn(udp *net.UDPConn) *p2pPacketConn {
+func newP2PPacketConn(udp *net.UDPConn, localCertFP string) *p2pPacketConn {
+	fp16 := strings.ToLower(strings.TrimSpace(localCertFP))
+	if len(fp16) > 16 {
+		fp16 = fp16[:16]
+	}
 	return &p2pPacketConn{
 		udp:         udp,
+		localFP16:   fp16,
 		stunWaiters: make(map[[12]byte]chan stunPacket),
-		punchCh:     make(chan punchEvent, 64),
+		punchCh:     make(chan punchEvent, 128),
 		lastPunch:   make(map[string]time.Time),
 	}
+}
+
+func normalizeUDPAddr(u *net.UDPAddr) *net.UDPAddr {
+	if u == nil {
+		return nil
+	}
+	if v4 := u.IP.To4(); v4 != nil {
+		return &net.UDPAddr{IP: v4, Port: u.Port}
+	}
+	return &net.UDPAddr{IP: append(net.IP(nil), u.IP...), Port: u.Port, Zone: u.Zone}
+}
+
+func (c *p2pPacketConn) buildPingFrame() []byte {
+	if c.localFP16 == "" {
+		return slp2PingFrame
+	}
+	return []byte("SLP2PING:" + c.localFP16)
+}
+
+func (c *p2pPacketConn) buildPongFrame() []byte {
+	if c.localFP16 == "" {
+		return slp2PongFrame
+	}
+	return []byte("SLP2PONG:" + c.localFP16)
 }
 
 // RegisterSTUNWaiter registers a one-shot waiter for a STUN response matching txID.
@@ -185,7 +216,7 @@ func (c *p2pPacketConn) dispatchSTUN(pkt []byte, from net.Addr) {
 	copy(cp, pkt)
 	udpFrom, _ := from.(*net.UDPAddr)
 	select {
-	case ch <- stunPacket{data: cp, from: udpFrom}:
+	case ch <- stunPacket{data: cp, from: normalizeUDPAddr(udpFrom)}:
 	default:
 	}
 }
@@ -195,23 +226,32 @@ func (c *p2pPacketConn) handlePunchPacket(pkt []byte, from net.Addr) {
 	if !ok || udpFrom == nil {
 		return
 	}
+	normFrom := normalizeUDPAddr(udpFrom)
+
 	kind := ""
+	peerFP16 := ""
 	if bytes.HasPrefix(pkt, slp2PingFrame) {
 		kind = "ping"
+		if len(pkt) > 9 && pkt[8] == ':' {
+			peerFP16 = strings.ToLower(strings.TrimSpace(string(pkt[9:])))
+		}
 		// Immediately echo SLP2PONG back through the open NAT pinhole.
-		_, _ = c.udp.WriteTo(slp2PongFrame, udpFrom)
+		_, _ = c.udp.WriteTo(c.buildPongFrame(), udpFrom)
 	} else if bytes.HasPrefix(pkt, slp2PongFrame) {
 		kind = "pong"
+		if len(pkt) > 9 && pkt[8] == ':' {
+			peerFP16 = strings.ToLower(strings.TrimSpace(string(pkt[9:])))
+		}
 	} else {
 		return
 	}
 
 	c.mu.Lock()
-	c.lastPunch[udpFrom.String()] = time.Now()
+	c.lastPunch[normFrom.String()] = time.Now()
 	c.mu.Unlock()
 
 	select {
-	case c.punchCh <- punchEvent{from: udpFrom, kind: kind}:
+	case c.punchCh <- punchEvent{from: normFrom, kind: kind, peerFP16: peerFP16}:
 	default:
 	}
 }
@@ -237,4 +277,3 @@ func isTransientUDPError(err error) bool {
 	}
 	return false
 }
-

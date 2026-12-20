@@ -217,7 +217,7 @@ func TestP2PConnectPinnedTLSAndBidirectionalChat(t *testing.T) {
 	if err := json.Unmarshal([]byte(resJSON), &res); err != nil {
 		t.Fatalf("unmarshal P2PConnectResult failed: %v", err)
 	}
-	if !res.OK || res.RemoteAddr != fmt.Sprintf("127.0.0.1:%d", portB) || res.CandidateType != "stun" {
+	if !res.OK || res.RemoteAddr != fmt.Sprintf("127.0.0.1:%d", portB) || (res.CandidateType != "stun" && res.CandidateType != "punch") {
 		t.Fatalf("unexpected P2PConnectResult: %+v", res)
 	}
 
@@ -338,6 +338,73 @@ func TestP2PPunchFlow(t *testing.T) {
 
 	if errA != nil && errB != nil {
 		t.Fatalf("bidirectional PunchP2P failed on both ends: errA=%v, errB=%v", errA, errB)
+	}
+}
+
+func TestP2PAsymmetricInboundPunchHandoff(t *testing.T) {
+	// Simulates Cone NAT (nodeB) + Symmetric 4G NAT (nodeA):
+	// nodeB cannot dial nodeA's stale STUN port (198.51.100.77:55555),
+	// so nodeA dials into nodeB's server; mutual TLS handoff makes BOTH sides succeed!
+	nodeA := NewQUICNode()
+	defer nodeA.Close()
+	nodeB := NewQUICNode()
+	defer nodeB.Close()
+
+	if _, err := nodeA.StartServer(0); err != nil {
+		t.Fatalf("nodeA StartServer failed: %v", err)
+	}
+	portB, err := nodeB.StartServer(0)
+	if err != nil {
+		t.Fatalf("nodeB StartServer failed: %v", err)
+	}
+
+	unreachableTicketA, _ := encodeP2PTicket(P2PTicket{
+		V:          1,
+		DeviceID:   "sym-phone",
+		DeviceName: "4G-Phone",
+		Platform:   "android",
+		CertFP:     nodeA.CertFingerprint(),
+		NATType:    "symmetric",
+		Port:       55555,
+		CreatedAt:  time.Now().UnixMilli(),
+		Candidates: []P2PCandidate{{Type: "stun", Addr: "198.51.100.77:55555", Priority: 60}},
+	})
+
+	tokenB, _ := encodeP2PTicket(P2PTicket{
+		V:          1,
+		DeviceID:   "cone-pc",
+		DeviceName: "Home-PC",
+		Platform:   "windows",
+		CertFP:     nodeB.CertFingerprint(),
+		NATType:    "cone",
+		Port:       portB,
+		CreatedAt:  time.Now().UnixMilli(),
+		Candidates: []P2PCandidate{{Type: "stun", Addr: fmt.Sprintf("127.0.0.1:%d", portB), Priority: 60}},
+	})
+
+	var wg sync.WaitGroup
+	var resBJSON string
+	var errA, errB error
+
+	wg.Add(1)
+	go func() {
+		defer wg.Done()
+		resBJSON, errB = nodeB.PunchP2P(unreachableTicketA, 6000)
+	}()
+
+	time.Sleep(200 * time.Millisecond)
+	_, errA = nodeA.ConnectP2P(tokenB, 4000)
+	wg.Wait()
+
+	if errA != nil {
+		t.Fatalf("nodeA ConnectP2P failed: %v", errA)
+	}
+	if errB != nil {
+		t.Fatalf("nodeB PunchP2P should have succeeded via mutual-TLS inbound handoff, got: %v", errB)
+	}
+	var resB P2PConnectResult
+	if err := json.Unmarshal([]byte(resBJSON), &resB); err != nil || !resB.OK {
+		t.Fatalf("unexpected nodeB result: %s (err=%v)", resBJSON, err)
 	}
 }
 

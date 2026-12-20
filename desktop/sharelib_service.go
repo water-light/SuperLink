@@ -1130,3 +1130,13 @@ func (s *SharelibService) P2PPunch(remoteToken string, durationMs int) (sharelib
 	}
 	return res, nil
 }
+
+func (s *SharelibService) P2PCancelPunch() bool {
+	s.mu.Lock()
+	node := s.quicNode
+	s.mu.Unlock()
+	if node == nil {
+		return false
+	}
+	return node.CancelP2PPunch()
+}
