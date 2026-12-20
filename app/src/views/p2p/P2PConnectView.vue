@@ -168,11 +168,11 @@ async function gatherMyTicket() {
     gatherResult.value = res
     if (res.token) {
       qrDataUrl.value = await QRCode.toDataURL(res.token, {
-        width: 280,
-        margin: 2,
+        width: 320,
+        margin: 3,
         errorCorrectionLevel: 'L',
         color: {
-          dark: '#0f172a',
+          dark: '#000000',
           light: '#ffffff',
         },
       })
@@ -519,7 +519,12 @@ onUnmounted(() => {
               v-else-if="qrDataUrl"
               class="p-2.5 rounded-2xl bg-white shadow-sm ring-1 ring-black/5"
             >
-              <img :src="qrDataUrl" alt="SuperLink P2P QR" class="w-[200px] h-[200px] rounded-lg" />
+              <img
+                :src="qrDataUrl"
+                alt="SuperLink P2P QR"
+                class="w-[236px] h-[236px] rounded-md"
+                style="image-rendering: pixelated"
+              />
             </div>
 
             <div v-if="gatherResult" class="mt-3 text-center">

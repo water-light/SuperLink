@@ -126,8 +126,8 @@ func TestP2PTicketCodec(t *testing.T) {
 	if err != nil {
 		t.Fatalf("encodeP2PTicket failed: %v", err)
 	}
-	if !strings.HasPrefix(token, "SL1:") {
-		t.Fatalf("expected SL1: prefix, got %s", token)
+	if !strings.HasPrefix(token, "SL2:") && !strings.HasPrefix(token, "SL1:") {
+		t.Fatalf("expected SL2: or SL1: prefix, got %s", token)
 	}
 
 	// Test raw decode, deep-link URL decode, and chat-pasted text extraction.

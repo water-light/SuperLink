@@ -1,12 +1,15 @@
 package sharelib
 
 import (
+	"bytes"
+	"compress/flate"
 	"context"
 	"crypto/rand"
 	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"net"
 	"net/url"
 	"sort"
@@ -18,8 +21,9 @@ import (
 )
 
 const (
-	p2pTicketPrefix  = "SL1:"
-	p2pTicketVersion = 1
+	p2pTicketPrefixV1 = "SL1:"
+	p2pTicketPrefixV2 = "SL2:"
+	p2pTicketVersion  = 1
 )
 
 // P2PCandidate represents a reachable UDP endpoint advertised in an SL1 ticket.
@@ -77,7 +81,8 @@ type P2PConnectResult struct {
 	Error         string  `json:"error,omitempty"`
 }
 
-// EncodeP2PTicket encodes a P2PTicket as a compact "SL1:<base64url>" string.
+// encodeP2PTicket encodes a P2PTicket as a compact deflate-compressed "SL2:<base64url>" string
+// so QR codes have ~2x fewer modules and scan instantaneously from phone cameras.
 func encodeP2PTicket(t P2PTicket) (string, error) {
 	if t.V == 0 {
 		t.V = p2pTicketVersion
@@ -86,17 +91,26 @@ func encodeP2PTicket(t P2PTicket) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	return p2pTicketPrefix + base64.RawURLEncoding.EncodeToString(raw), nil
+	var buf bytes.Buffer
+	zw, err := flate.NewWriter(&buf, flate.BestCompression)
+	if err == nil {
+		_, wErr := zw.Write(raw)
+		cErr := zw.Close()
+		if wErr == nil && cErr == nil && buf.Len() < len(raw) {
+			return p2pTicketPrefixV2 + base64.RawURLEncoding.EncodeToString(buf.Bytes()), nil
+		}
+	}
+	return p2pTicketPrefixV1 + base64.RawURLEncoding.EncodeToString(raw), nil
 }
 
-// decodeP2PTicket parses either raw "SL1:..." or "superlink://p2p?t=SL1:..." into a P2PTicket.
+// decodeP2PTicket parses "SL2:..." (compressed), legacy "SL1:...", or "superlink://p2p?t=..." into a P2PTicket.
 func decodeP2PTicket(input string) (P2PTicket, error) {
 	s := strings.TrimSpace(input)
 	if s == "" {
 		return P2PTicket{}, errors.New("P2P ticket is empty")
 	}
 
-	// Support deep-link URLs like superlink://p2p?t=SL1:...
+	// Support deep-link URLs like superlink://p2p?t=SL2:...
 	if strings.Contains(s, "://") {
 		if u, err := url.Parse(s); err == nil {
 			if q := u.Query().Get("t"); q != "" {
@@ -105,18 +119,31 @@ func decodeP2PTicket(input string) (P2PTicket, error) {
 		}
 	}
 
-	// Extract SL1:... if pasted alongside descriptive text (e.g. from WeChat/QQ chat copy).
-	if idx := strings.Index(s, p2pTicketPrefix); idx >= 0 {
+	// Extract SL2:... or SL1:... if pasted alongside descriptive text (e.g. from WeChat/QQ chat copy).
+	if idx := strings.Index(s, p2pTicketPrefixV2); idx >= 0 {
+		s = s[idx:]
+		if end := strings.IndexAny(s, " \r\n\t"); end > 0 {
+			s = s[:end]
+		}
+	} else if idx := strings.Index(s, p2pTicketPrefixV1); idx >= 0 {
 		s = s[idx:]
 		if end := strings.IndexAny(s, " \r\n\t"); end > 0 {
 			s = s[:end]
 		}
 	}
 
-	if !strings.HasPrefix(s, p2pTicketPrefix) {
-		return P2PTicket{}, errors.New("invalid ticket prefix (expected SL1:...)")
+	compressed := false
+	var b64 string
+	switch {
+	case strings.HasPrefix(s, p2pTicketPrefixV2):
+		compressed = true
+		b64 = strings.TrimPrefix(s, p2pTicketPrefixV2)
+	case strings.HasPrefix(s, p2pTicketPrefixV1):
+		b64 = strings.TrimPrefix(s, p2pTicketPrefixV1)
+	default:
+		return P2PTicket{}, errors.New("invalid ticket prefix (expected SL2:... or SL1:...)")
 	}
-	b64 := strings.TrimPrefix(s, p2pTicketPrefix)
+
 	raw, err := base64.RawURLEncoding.DecodeString(b64)
 	if err != nil {
 		// Fall back to standard URL encoding with padding just in case.
@@ -124,6 +151,16 @@ func decodeP2PTicket(input string) (P2PTicket, error) {
 		if err != nil {
 			return P2PTicket{}, fmt.Errorf("invalid base64 in ticket: %w", err)
 		}
+	}
+
+	if compressed {
+		zr := flate.NewReader(bytes.NewReader(raw))
+		inflated, zErr := io.ReadAll(io.LimitReader(zr, 64*1024))
+		_ = zr.Close()
+		if zErr != nil {
+			return P2PTicket{}, fmt.Errorf("invalid compressed ticket: %w", zErr)
+		}
+		raw = inflated
 	}
 
 	var ticket P2PTicket

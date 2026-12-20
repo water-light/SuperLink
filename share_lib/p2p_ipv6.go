@@ -82,12 +82,12 @@ func detectLocalNetworkAddrs() (lanIPv4s []string, publicIPv6s []string) {
 	lanIPv4s = append(primaryV4, secondaryV4...)
 	publicIPv6s = append(primaryV6, secondaryV6...)
 
-	// Keep the list compact so SL1 QR codes stay crisp and fast to scan.
-	if len(lanIPv4s) > 3 {
-		lanIPv4s = lanIPv4s[:3]
+	// Keep the list compact so QR codes stay crisp, sparse, and instant to scan.
+	if len(lanIPv4s) > 2 {
+		lanIPv4s = lanIPv4s[:2]
 	}
-	if len(publicIPv6s) > 2 {
-		publicIPv6s = publicIPv6s[:2]
+	if len(publicIPv6s) > 1 {
+		publicIPv6s = publicIPv6s[:1]
 	}
 	return lanIPv4s, publicIPv6s
 }

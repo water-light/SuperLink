@@ -149,11 +149,11 @@ async function gatherMyTicket() {
     gatherResult.value = res
     if (res.token) {
       qrDataUrl.value = await QRCode.toDataURL(res.token, {
-        width: 280,
-        margin: 2,
+        width: 320,
+        margin: 3,
         errorCorrectionLevel: 'L',
         color: {
-          dark: '#0f172a',
+          dark: '#000000',
           light: '#ffffff',
         },
       })
@@ -741,9 +741,10 @@ onUnmounted(() => {
 
 .p2p-qr-img {
   display: block;
-  width: 200px;
-  height: 200px;
-  border-radius: 8px;
+  width: 248px;
+  height: 248px;
+  border-radius: 6px;
+  image-rendering: pixelated;
 }
 
 .p2p-qr-meta {
