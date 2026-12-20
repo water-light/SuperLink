@@ -216,7 +216,7 @@
 			mainGroup = 504EC2FB1FED79650016851F;
 			packageReferences = (
 				D4C12C0A2AAA248700AAC8A2 /* XCLocalSwiftPackageReference "CapApp-SPM" */,
-				D4C12C0B2AAA248700AAC8A2 /* XCRemoteSwiftPackageReference "Specs" */,
+				D4C12C0B2AAA248700AAC8A2 /* XCLocalSwiftPackageReference "WebRTC-SPM" */,
 			);
 			productRefGroup = 504EC3051FED79650016851F /* Products */;
 			projectDirPath = "";
@@ -547,18 +547,11 @@
 			isa = XCLocalSwiftPackageReference;
 			relativePath = "CapApp-SPM";
 		};
-/* End XCLocalSwiftPackageReference section */
-
-/* Begin XCRemoteSwiftPackageReference section */
-		D4C12C0B2AAA248700AAC8A2 /* XCRemoteSwiftPackageReference "Specs" */ = {
-			isa = XCRemoteSwiftPackageReference;
-			repositoryURL = "https://github.com/webrtc-sdk/Specs.git";
-			requirement = {
-				kind = exactVersion;
-				version = 137.7151.12;
-			};
+		D4C12C0B2AAA248700AAC8A2 /* XCLocalSwiftPackageReference "WebRTC-SPM" */ = {
+			isa = XCLocalSwiftPackageReference;
+			relativePath = "WebRTC-SPM";
 		};
-/* End XCRemoteSwiftPackageReference section */
+/* End XCLocalSwiftPackageReference section */
 
 /* Begin XCSwiftPackageProductDependency section */
 		4D22ABE82AF431CB00220026 /* CapApp-SPM */ = {
@@ -568,7 +561,7 @@
 		};
 		4D22ABEA2AF431CB00220026 /* WebRTC */ = {
 			isa = XCSwiftPackageProductDependency;
-			package = D4C12C0B2AAA248700AAC8A2 /* XCRemoteSwiftPackageReference "Specs" */;
+			package = D4C12C0B2AAA248700AAC8A2 /* XCLocalSwiftPackageReference "WebRTC-SPM" */;
 			productName = WebRTC;
 		};
 /* End XCSwiftPackageProductDependency section */
