@@ -285,12 +285,12 @@ function deleteCustomSticker(id: string) {
 
 <template>
   <k-page class="sl-page">
-    <div class="fixed inset-0 flex flex-col">
+    <div class="fixed top-0 right-0 bottom-0 left-0 w-full h-full flex flex-col overflow-x-hidden">
       <k-navbar
         :title="peer?.name || '局域网聊天'"
         :subtitle="
           peer
-            ? `${isOnline ? '在线 · QUIC 加密' : '离线'} · ${formatPlatformLabel(peer.platform)} ${peer.ip}`
+            ? `${isOnline ? '在线 · QUIC 加密' : '离线'} · ${formatPlatformLabel(peer.platform)}`
             : ''
         "
         :outline="false"
@@ -326,7 +326,7 @@ function deleteCustomSticker(id: string) {
       <!-- 消息滚动区 -->
       <div
         ref="listRef"
-        class="flex-1 overflow-y-auto px-3.5 py-3 space-y-3"
+        class="flex-1 min-h-0 overflow-y-auto overflow-x-hidden px-3.5 py-3 space-y-3"
         style="-webkit-overflow-scrolling: touch"
       >
         <div
@@ -361,11 +361,11 @@ function deleteCustomSticker(id: string) {
                 {{ msg.replyPreview }}
               </div>
               <div
-                class="w-[108px] h-[108px] rounded-[22px] flex flex-col items-center justify-center gap-1.5 text-white shadow-md select-none"
+                class="w-[108px] h-[108px] rounded-[22px] flex flex-col items-center justify-center text-white shadow-md select-none"
                 :style="{ background: msg.stickerBg || 'linear-gradient(135deg, #3b82f6, #6366f1)' }"
               >
                 <span class="text-[44px] leading-none drop-shadow-sm">{{ msg.stickerEmoji || '✨' }}</span>
-                <span class="text-[11.5px] font-bold px-2.5 py-0.5 rounded-full bg-black/20">
+                <span class="mt-1.5 text-[11.5px] font-bold px-2.5 py-0.5 rounded-full bg-black/20">
                   {{ msg.stickerLabel || '表情' }}
                 </span>
               </div>
@@ -387,10 +387,11 @@ function deleteCustomSticker(id: string) {
                 />
                 <button
                   type="button"
-                  class="absolute right-1.5 bottom-1.5 px-2 py-0.5 rounded-full bg-black/60 text-white text-[10px] font-semibold inline-flex items-center gap-0.5 active:scale-95"
+                  class="absolute right-1.5 bottom-1.5 px-2 py-0.5 rounded-full bg-black/60 text-white text-[10px] font-semibold inline-flex items-center active:scale-95"
                   @click="saveStickerToCollection(msg.previewDataUrl || msg.content)"
                 >
-                  <Heart class="w-2.5 h-2.5" /> 存表情
+                  <Heart class="w-2.5 h-2.5 mr-1 shrink-0" />
+                  <span>存表情</span>
                 </button>
               </div>
             </template>
@@ -540,7 +541,7 @@ function deleteCustomSticker(id: string) {
 
       <!-- 底部输入栏 + 表情包抽屉 -->
       <div
-        class="shrink-0 bg-white/92 dark:bg-[#161922]/94 backdrop-blur-xl border-t border-black/[0.07] dark:border-white/[0.1]"
+        class="shrink-0 w-full bg-white/[0.92] dark:bg-[#161922]/[0.94] backdrop-blur-xl border-t border-black/[0.07] dark:border-white/[0.1]"
         :style="
           showStickerDrawer
             ? 'padding-bottom: env(safe-area-inset-bottom, 0px)'
@@ -559,17 +560,17 @@ function deleteCustomSticker(id: string) {
         <div class="px-3 pt-2" :class="showStickerDrawer ? 'pb-2' : ''">
           <div
             v-if="replyTo"
-            class="mb-2 px-2.5 py-1.5 rounded-xl bg-black/[0.04] dark:bg-white/[0.07] border-l-2 border-[#007aff] flex items-center justify-between text-xs text-black/60 dark:text-white/65"
+            class="mb-2 px-2.5 py-1.5 rounded-xl bg-black/[0.04] dark:bg-white/[0.07] border-l-2 border-[#007aff] flex items-center justify-between text-xs text-black/60 dark:text-white/65 min-w-0"
           >
-            <span class="truncate pr-2">
+            <span class="truncate pr-2 min-w-0 flex-1">
               回复 {{ replyTo.senderName }}：{{ replyTo.stickerLabel || replyTo.fileName || replyTo.content }}
             </span>
-            <button type="button" class="shrink-0" @click="replyTo = null">
+            <button type="button" class="shrink-0 p-0.5" @click="replyTo = null">
               <X class="w-3.5 h-3.5" />
             </button>
           </div>
 
-          <div class="flex items-end space-x-1.5">
+          <div class="flex items-end space-x-1.5 min-w-0 w-full">
             <button
               type="button"
               aria-label="表情包"
@@ -607,7 +608,7 @@ function deleteCustomSticker(id: string) {
               v-model="draftText"
               rows="1"
               placeholder="发消息、链接或代码…"
-              class="flex-1 min-h-[38px] max-h-[110px] px-3.5 py-2 rounded-2xl bg-black/[0.05] dark:bg-white/[0.09] text-[14px] text-black/90 dark:text-white/95 outline-none resize-none leading-snug"
+              class="flex-1 min-w-0 w-0 min-h-[38px] max-h-[110px] px-3.5 py-2 rounded-2xl bg-black/[0.05] dark:bg-white/[0.09] text-[14px] text-black/90 dark:text-white/95 outline-none resize-none leading-snug"
               @focus="showStickerDrawer = false"
             />
 
@@ -629,47 +630,50 @@ function deleteCustomSticker(id: string) {
           class="border-t border-black/[0.06] dark:border-white/[0.08] bg-[#f6f7fb] dark:bg-[#10131b]"
         >
           <!-- 分类 Tab -->
-          <div class="flex items-center gap-1.5 px-3 py-2 border-b border-black/[0.05] dark:border-white/[0.07]">
+          <div class="flex items-center space-x-1.5 px-3 py-2 border-b border-black/[0.05] dark:border-white/[0.07]">
             <button
               type="button"
-              class="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-xs font-semibold transition-colors"
+              class="inline-flex items-center px-2.5 py-1 rounded-lg text-xs font-semibold transition-colors shrink-0"
               :class="
                 stickerTab === 'stickers'
-                  ? 'bg-white dark:bg-[#222634] text-[#007aff] shadow-2xs'
+                  ? 'bg-white dark:bg-[#222634] text-[#007aff] shadow-sm'
                   : 'text-black/55 dark:text-white/55'
               "
               @click="stickerTab = 'stickers'"
             >
-              <Sparkles class="w-3.5 h-3.5" /> 互动贴纸
+              <Sparkles class="w-3.5 h-3.5 mr-1 shrink-0" />
+              <span>互动贴纸</span>
             </button>
             <button
               type="button"
-              class="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-xs font-semibold transition-colors"
+              class="inline-flex items-center px-2.5 py-1 rounded-lg text-xs font-semibold transition-colors shrink-0"
               :class="
                 stickerTab === 'emoji'
-                  ? 'bg-white dark:bg-[#222634] text-[#007aff] shadow-2xs'
+                  ? 'bg-white dark:bg-[#222634] text-[#007aff] shadow-sm'
                   : 'text-black/55 dark:text-white/55'
               "
               @click="stickerTab = 'emoji'"
             >
-              <Smile class="w-3.5 h-3.5" /> Emoji
+              <Smile class="w-3.5 h-3.5 mr-1 shrink-0" />
+              <span>Emoji</span>
             </button>
             <button
               type="button"
-              class="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-xs font-semibold transition-colors"
+              class="inline-flex items-center px-2.5 py-1 rounded-lg text-xs font-semibold transition-colors shrink-0"
               :class="
                 stickerTab === 'custom'
-                  ? 'bg-white dark:bg-[#222634] text-[#007aff] shadow-2xs'
+                  ? 'bg-white dark:bg-[#222634] text-[#007aff] shadow-sm'
                   : 'text-black/55 dark:text-white/55'
               "
               @click="stickerTab = 'custom'"
             >
-              <Heart class="w-3.5 h-3.5" /> 收藏 ({{ customStickers.length }})
+              <Heart class="w-3.5 h-3.5 mr-1 shrink-0" />
+              <span>收藏 ({{ customStickers.length }})</span>
             </button>
             <button
               type="button"
               aria-label="收起表情"
-              class="ml-auto p-1 text-black/45 dark:text-white/45"
+              class="!ml-auto p-1 text-black/45 dark:text-white/45 shrink-0"
               @click="showStickerDrawer = false"
             >
               <X class="w-4 h-4" />
@@ -685,12 +689,12 @@ function deleteCustomSticker(id: string) {
               v-for="st in BUILTIN_STICKERS"
               :key="st.id"
               type="button"
-              class="rounded-2xl py-2.5 px-1 flex flex-col items-center justify-center gap-1 text-white shadow-sm active:scale-92 transition-transform"
+              class="rounded-2xl py-2.5 px-1 flex flex-col items-center justify-center text-white shadow-sm active:scale-95 transition-transform"
               :style="{ background: st.bg }"
               @click="handleSendSticker(st)"
             >
               <span class="text-[28px] leading-none">{{ st.emoji }}</span>
-              <span class="text-[10.5px] font-bold px-2 py-0.5 rounded-full bg-black/20">
+              <span class="mt-1 text-[10.5px] font-bold px-2 py-0.5 rounded-full bg-black/20">
                 {{ st.label }}
               </span>
             </button>
@@ -713,7 +717,7 @@ function deleteCustomSticker(id: string) {
               </div>
             </div>
 
-            <div class="flex items-center gap-1.5 overflow-x-auto pb-0.5">
+            <div class="flex items-center space-x-1.5 overflow-x-auto pb-0.5 no-scrollbar">
               <button
                 v-for="cat in EMOJI_CATEGORIES"
                 :key="cat.id"
@@ -748,17 +752,17 @@ function deleteCustomSticker(id: string) {
             <div class="grid grid-cols-4 gap-2">
               <button
                 type="button"
-                class="aspect-square rounded-2xl border border-dashed border-black/20 dark:border-white/20 bg-black/[0.03] dark:bg-white/[0.04] flex flex-col items-center justify-center gap-1 text-black/55 dark:text-white/55 active:scale-95"
+                class="h-[78px] rounded-2xl border border-dashed border-black/20 dark:border-white/20 bg-black/[0.03] dark:bg-white/[0.04] flex flex-col items-center justify-center text-black/55 dark:text-white/55 active:scale-95"
                 @click="triggerAddCustomSticker"
               >
                 <Plus class="w-5 h-5" />
-                <span class="text-[10.5px] font-semibold">添加表情</span>
+                <span class="mt-1 text-[10.5px] font-semibold">添加表情</span>
               </button>
 
               <div
                 v-for="st in customStickers"
                 :key="st.id"
-                class="relative aspect-square rounded-2xl overflow-hidden bg-white dark:bg-[#1c202c] border border-black/[0.06] dark:border-white/[0.08]"
+                class="relative h-[78px] rounded-2xl overflow-hidden bg-white dark:bg-[#1c202c] border border-black/[0.06] dark:border-white/[0.08]"
               >
                 <img
                   :src="st.dataUrl"

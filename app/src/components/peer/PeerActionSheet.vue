@@ -105,27 +105,27 @@ function onTrustToggleChange() {
           <span>开始聊天</span>
         </k-button>
         <div class="flex items-center space-x-2">
-          <k-button rounded tonal class="flex-1" @click="emit('sendFile', peer)">
-            <Send class="w-4 h-4 mr-1.5" />
+          <k-button rounded tonal class="flex-1 !px-2 whitespace-nowrap" @click="emit('sendFile', peer)">
+            <Send class="w-3.5 h-3.5 mr-1 shrink-0" />
             <span>发文件</span>
           </k-button>
           <k-button
             rounded
             tonal
-            class="flex-1"
+            class="flex-1 !px-2 whitespace-nowrap"
             @click="showTextInput = !showTextInput"
           >
-            <ClipboardList class="w-4 h-4 mr-1.5" />
+            <ClipboardList class="w-3.5 h-3.5 mr-1 shrink-0" />
             <span>发文本</span>
           </k-button>
           <k-button
             rounded
             outline
-            class="flex-1"
+            class="flex-1 !px-2 whitespace-nowrap"
             :disabled="speedTesting"
             @click="emit('speedTest', peer)"
           >
-            <Gauge class="w-4 h-4 mr-1.5" />
+            <Gauge class="w-3.5 h-3.5 mr-1 shrink-0" />
             <span>{{ speedTesting ? '测速中' : 'QUIC 测速' }}</span>
           </k-button>
         </div>

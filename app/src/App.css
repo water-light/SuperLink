@@ -147,7 +147,71 @@ button:focus {
 
 /* 主页底部悬浮胶囊栏预留滚动安全边距 */
 .pb-tabbar-safe {
-  padding-bottom: calc(104px + env(safe-area-inset-bottom, 0px));
+  padding-bottom: calc(116px + env(safe-area-inset-bottom, 0px));
+}
+
+/* 隐藏横向滚动条但保留手势滚动 */
+.no-scrollbar::-webkit-scrollbar {
+  display: none;
+}
+.no-scrollbar {
+  -ms-overflow-style: none;
+  scrollbar-width: none;
+}
+
+/* 全局防横向溢出与 Konsta 导航栏长标题/副标题截断保护（修复 Android 窄屏/IPv6 地址撑爆整页） */
+.sl-page {
+  overflow-x: hidden !important;
+  max-width: 100vw;
+}
+
+.k-navbar > div:last-child {
+  min-width: 0;
+  max-width: 100%;
+  overflow: hidden;
+}
+
+/* Konsta Material 主题视觉精调：更通透柔和的导航栏、分段器与描边按钮 */
+.k-material .k-navbar {
+  min-height: 56px;
+}
+
+.k-material .k-navbar-title,
+.k-material .k-navbar > div > div {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.k-material .k-segmented {
+  border-radius: 14px !important;
+  padding: 3px !important;
+  background-color: rgba(15, 23, 42, 0.06) !important;
+  border: none !important;
+}
+
+.k-material .k-segmented button {
+  border-radius: 11px !important;
+  border: none !important;
+  font-size: 13px !important;
+  font-weight: 600 !important;
+  min-height: 36px !important;
+}
+
+.k-material .k-button-outline {
+  border-color: rgba(15, 23, 42, 0.14) !important;
+  background-color: rgba(255, 255, 255, 0.72) !important;
+}
+
+@media (prefers-color-scheme: dark) {
+  .k-material .k-segmented {
+    background-color: rgba(255, 255, 255, 0.09) !important;
+  }
+
+  .k-material .k-button-outline {
+    border-color: rgba(255, 255, 255, 0.16) !important;
+    background-color: rgba(255, 255, 255, 0.06) !important;
+  }
 }
 
 /* 二级页推入 / 返回转场动画 */

@@ -96,7 +96,10 @@ function statusText(status: string) {
       </template>
     </k-navbar>
 
-    <div class="pb-8 pt-2">
+    <div
+      class="pt-2"
+      style="padding-bottom: calc(36px + env(safe-area-inset-bottom, 0px))"
+    >
       <!-- 活跃任务 -->
       <template v-if="transferStore.runningTasks.length > 0">
         <div class="sl-section-label mb-1.5 flex items-center justify-between">
@@ -190,9 +193,9 @@ function statusText(status: string) {
                   {{ task.direction === 'send' ? '发送至' : '接收自' }} {{ task.peerName }} ·
                   {{ formatBytes(task.fileSize) }}
                 </div>
-                <div class="mt-1 flex items-center flex-wrap gap-1.5">
+                <div class="mt-1 flex items-center flex-wrap -mb-1">
                   <span
-                    class="inline-flex items-center px-2 py-0.5 rounded-full text-[11px] font-medium"
+                    class="inline-flex items-center px-2 py-0.5 rounded-full text-[11px] font-medium mr-1.5 mb-1"
                     :class="
                       task.status === 'completed'
                         ? 'bg-emerald-500/15 text-emerald-700 dark:text-emerald-300'
@@ -203,11 +206,11 @@ function statusText(status: string) {
                   </span>
                   <span
                     v-if="task.status === 'completed' && task.avgMBps && task.avgMBps > 0"
-                    class="inline-flex items-center px-2 py-0.5 rounded-full text-[11px] font-mono font-semibold bg-primary/15 text-primary"
+                    class="inline-flex items-center px-2 py-0.5 rounded-full text-[11px] font-mono font-semibold bg-primary/15 text-primary mr-1.5 mb-1"
                   >
-                    <Zap class="w-3 h-3 mr-0.5" /> {{ task.avgMBps.toFixed(1) }} MB/s
+                    <Zap class="w-3 h-3 mr-0.5 shrink-0" /> {{ task.avgMBps.toFixed(1) }} MB/s
                   </span>
-                  <span class="text-[11px] text-black/45 dark:text-white/45">
+                  <span class="text-[11px] text-black/45 dark:text-white/45 mb-1">
                     {{ formatRelativeTime(task.createdAt) }}
                   </span>
                 </div>

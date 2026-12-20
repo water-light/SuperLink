@@ -88,17 +88,17 @@ const natBadge = computed(() => {
   const nat = (gatherResult.value?.natType || '').toLowerCase()
   switch (nat) {
     case 'open':
-      return { label: '公网直通', cls: 'bg-emerald-500/12 text-emerald-600 dark:text-emerald-400' }
+      return { label: '公网直通', cls: 'bg-emerald-500/15 text-emerald-600 dark:text-emerald-400' }
     case 'cone':
-      return { label: '锥形 NAT (可打洞)', cls: 'bg-blue-500/12 text-blue-600 dark:text-blue-400' }
+      return { label: '锥形 NAT (可打洞)', cls: 'bg-blue-500/15 text-blue-600 dark:text-blue-400' }
     case 'upnp':
-      return { label: 'UPnP 已映射', cls: 'bg-emerald-500/12 text-emerald-600 dark:text-emerald-400' }
+      return { label: 'UPnP 已映射', cls: 'bg-emerald-500/15 text-emerald-600 dark:text-emerald-400' }
     case 'ipv6':
-      return { label: 'IPv6 公网可达', cls: 'bg-emerald-500/12 text-emerald-600 dark:text-emerald-400' }
+      return { label: 'IPv6 公网可达', cls: 'bg-emerald-500/15 text-emerald-600 dark:text-emerald-400' }
     case 'symmetric':
       return { label: '对称 NAT', cls: 'bg-amber-500/15 text-amber-700 dark:text-amber-400' }
     default:
-      return { label: '局域网 / 探测中', cls: 'bg-black/6 dark:bg-white/10 text-black/60 dark:text-white/60' }
+      return { label: '局域网 / 探测中', cls: 'bg-black/[0.06] dark:bg-white/10 text-black/60 dark:text-white/60' }
   }
 })
 
@@ -123,13 +123,13 @@ function candidateClass(t: string): string {
   switch (t) {
     case 'ipv6':
     case 'upnp':
-      return 'bg-emerald-500/12 text-emerald-600 dark:text-emerald-400'
+      return 'bg-emerald-500/15 text-emerald-600 dark:text-emerald-400'
     case 'stun':
-      return 'bg-sky-500/12 text-sky-600 dark:text-sky-400'
+      return 'bg-sky-500/15 text-sky-600 dark:text-sky-400'
     case 'punch':
-      return 'bg-violet-500/12 text-violet-600 dark:text-violet-400'
+      return 'bg-violet-500/15 text-violet-600 dark:text-violet-400'
     default:
-      return 'bg-black/6 dark:bg-white/10 text-black/60 dark:text-white/65'
+      return 'bg-black/[0.06] dark:bg-white/10 text-black/60 dark:text-white/65'
   }
 }
 
@@ -423,12 +423,15 @@ onUnmounted(() => {
       </template>
     </k-navbar>
 
-    <div class="px-4 pt-3 pb-10 space-y-4">
+    <div
+      class="px-4 pt-3 space-y-4"
+      style="padding-bottom: calc(36px + env(safe-area-inset-bottom, 0px))"
+    >
       <!-- 顶部分段切换器 -->
       <div class="grid grid-cols-2 gap-1.5 p-1 rounded-2xl bg-black/[0.05] dark:bg-white/[0.07]">
         <button
           type="button"
-          class="flex items-center justify-center gap-1.5 py-2.5 rounded-xl text-[13px] font-semibold transition-all"
+          class="flex items-center justify-center py-2.5 px-2 rounded-xl text-[13px] font-semibold transition-all whitespace-nowrap"
           :class="
             activeMode === 'mine'
               ? 'bg-white dark:bg-[#22242c] text-primary shadow-sm'
@@ -436,12 +439,12 @@ onUnmounted(() => {
           "
           @click="activeMode = 'mine'"
         >
-          <QrCode class="w-4 h-4" />
+          <QrCode class="w-4 h-4 mr-1.5 shrink-0" />
           <span>我的二维码 / 口令</span>
         </button>
         <button
           type="button"
-          class="flex items-center justify-center gap-1.5 py-2.5 rounded-xl text-[13px] font-semibold transition-all"
+          class="flex items-center justify-center py-2.5 px-2 rounded-xl text-[13px] font-semibold transition-all whitespace-nowrap"
           :class="
             activeMode === 'connect'
               ? 'bg-white dark:bg-[#22242c] text-primary shadow-sm'
@@ -449,7 +452,7 @@ onUnmounted(() => {
           "
           @click="activeMode = 'connect'"
         >
-          <Globe class="w-4 h-4" />
+          <Globe class="w-4 h-4 mr-1.5 shrink-0" />
           <span>扫码 / 粘贴连接</span>
         </button>
       </div>
@@ -457,44 +460,44 @@ onUnmounted(() => {
       <!-- 模式 1：我的二维码与连接口令 -->
       <div v-if="activeMode === 'mine'" class="space-y-3.5">
         <div class="sl-card p-4">
-          <div class="flex items-center justify-between gap-2">
-            <div class="flex items-center gap-2 text-xs font-semibold text-emerald-600 dark:text-emerald-400">
-              <ShieldCheck class="w-4 h-4" />
-              <span>零中转 · TLS 1.3 证书钉扎</span>
+          <div class="flex items-center justify-between space-x-2">
+            <div class="flex items-center text-xs font-semibold text-emerald-600 dark:text-emerald-400 min-w-0">
+              <ShieldCheck class="w-4 h-4 mr-1.5 shrink-0" />
+              <span class="truncate">零中转 · TLS 1.3 证书钉扎</span>
             </div>
             <span
               v-if="gatherResult?.keepaliveActive"
-              class="inline-flex items-center gap-1.5 px-2 py-0.5 rounded-full text-[11px] font-medium bg-emerald-500/12 text-emerald-600 dark:text-emerald-400"
+              class="inline-flex items-center px-2 py-0.5 rounded-full text-[11px] font-medium bg-emerald-500/15 text-emerald-600 dark:text-emerald-400 shrink-0"
             >
-              <span class="w-1.5 h-1.5 rounded-full bg-emerald-500 animate-pulse" />
-              保活中
+              <span class="w-1.5 h-1.5 rounded-full bg-emerald-500 animate-pulse mr-1.5" />
+              <span>保活中</span>
             </span>
           </div>
 
           <!-- 网络探测状态徽章 -->
-          <div class="mt-3 flex flex-wrap gap-1.5">
+          <div class="mt-3 flex flex-wrap -mb-1.5">
             <span
-              class="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-[11px] font-semibold"
+              class="inline-flex items-center px-2.5 py-1 rounded-lg text-[11px] font-semibold mr-1.5 mb-1.5"
               :class="natBadge.cls"
             >
-              <Network class="w-3 h-3" />
-              {{ natBadge.label }}
+              <Network class="w-3 h-3 mr-1 shrink-0" />
+              <span>{{ natBadge.label }}</span>
             </span>
             <span
               v-if="gatherResult?.hasIpv6"
-              class="px-2 py-1 rounded-lg text-[11px] font-semibold bg-emerald-500/12 text-emerald-600 dark:text-emerald-400"
+              class="px-2 py-1 rounded-lg text-[11px] font-semibold bg-emerald-500/15 text-emerald-600 dark:text-emerald-400 mr-1.5 mb-1.5"
             >
               IPv6 ✓
             </span>
             <span
               v-if="gatherResult?.hasUpnp"
-              class="px-2 py-1 rounded-lg text-[11px] font-semibold bg-teal-500/12 text-teal-600 dark:text-teal-400"
+              class="px-2 py-1 rounded-lg text-[11px] font-semibold bg-teal-500/15 text-teal-600 dark:text-teal-400 mr-1.5 mb-1.5"
             >
               UPnP ✓
             </span>
             <span
               v-if="gatherResult?.hasStun"
-              class="px-2 py-1 rounded-lg text-[11px] font-semibold bg-sky-500/12 text-sky-600 dark:text-sky-400"
+              class="px-2 py-1 rounded-lg text-[11px] font-semibold bg-sky-500/15 text-sky-600 dark:text-sky-400 mr-1.5 mb-1.5"
             >
               STUN ✓
             </span>
@@ -504,10 +507,10 @@ onUnmounted(() => {
           <div class="mt-4 flex flex-col items-center justify-center rounded-2xl bg-black/[0.03] dark:bg-white/[0.04] py-5 px-4">
             <div
               v-if="gathering && !qrDataUrl"
-              class="w-[210px] h-[210px] flex flex-col items-center justify-center gap-2 text-black/45 dark:text-white/45"
+              class="w-[210px] h-[210px] flex flex-col items-center justify-center text-black/45 dark:text-white/45"
             >
               <Loader2 class="w-7 h-7 animate-spin text-primary" />
-              <span class="text-xs">正在探测 IPv6 / UPnP / STUN…</span>
+              <span class="mt-2 text-xs">正在探测 IPv6 / UPnP / STUN…</span>
             </div>
             <div
               v-else-if="gatherError && !qrDataUrl"
@@ -522,7 +525,7 @@ onUnmounted(() => {
               <img
                 :src="qrDataUrl"
                 alt="SuperLink P2P QR"
-                class="w-[236px] h-[236px] rounded-md"
+                class="w-[220px] h-[220px] rounded-md"
                 style="image-rendering: pixelated"
               />
             </div>
@@ -544,14 +547,14 @@ onUnmounted(() => {
               class="w-full flex items-center justify-between px-3 py-2 rounded-xl bg-black/[0.035] dark:bg-white/[0.05] text-[11px] text-black/60 dark:text-white/60"
               @click="showCandidates = !showCandidates"
             >
-              <span>已打包 {{ gatherResult.ticket.c.length }} 条候选链路（{{ gatherResult.elapsedMs }}ms）</span>
-              <span class="text-primary font-semibold">{{ showCandidates ? '收起' : '详情' }}</span>
+              <span class="truncate pr-2">已打包 {{ gatherResult.ticket.c.length }} 条候选链路（{{ gatherResult.elapsedMs }}ms）</span>
+              <span class="text-primary font-semibold shrink-0">{{ showCandidates ? '收起' : '详情' }}</span>
             </button>
             <div v-if="showCandidates" class="mt-2 space-y-1.5 px-1">
               <div
                 v-for="c in gatherResult.ticket.c"
                 :key="c.a"
-                class="flex items-center justify-between gap-2 text-[11px]"
+                class="flex items-center justify-between space-x-2 text-[11px]"
               >
                 <span class="px-1.5 py-0.5 rounded font-semibold shrink-0" :class="candidateClass(c.t)">
                   {{ candidateLabel(c.t) }}
@@ -565,20 +568,20 @@ onUnmounted(() => {
           <div class="mt-4 grid grid-cols-2 gap-2.5">
             <button
               type="button"
-              class="flex items-center justify-center gap-1.5 py-2.5 rounded-xl bg-primary text-white text-[13px] font-semibold active:scale-[0.98] transition-transform disabled:opacity-40"
+              class="flex items-center justify-center py-2.5 px-2 rounded-xl bg-primary text-white text-[13px] font-semibold active:scale-[0.98] transition-transform disabled:opacity-40 whitespace-nowrap"
               :disabled="!gatherResult?.token"
               @click="copyMyToken(false)"
             >
-              <Copy class="w-4 h-4" />
-              <span>复制 SL1 口令</span>
+              <Copy class="w-4 h-4 mr-1.5 shrink-0" />
+              <span>复制连接口令</span>
             </button>
             <button
               type="button"
-              class="flex items-center justify-center gap-1.5 py-2.5 rounded-xl bg-black/[0.05] dark:bg-white/[0.08] text-black/80 dark:text-white/90 text-[13px] font-semibold active:scale-[0.98] transition-transform disabled:opacity-40"
+              class="flex items-center justify-center py-2.5 px-2 rounded-xl bg-black/[0.05] dark:bg-white/[0.08] text-black/80 dark:text-white/90 text-[13px] font-semibold active:scale-[0.98] transition-transform disabled:opacity-40 whitespace-nowrap"
               :disabled="!gatherResult?.token"
               @click="copyMyToken(true)"
             >
-              <Send class="w-4 h-4" />
+              <Send class="w-4 h-4 mr-1.5 shrink-0" />
               <span>复制分享文案</span>
             </button>
           </div>
@@ -603,20 +606,20 @@ onUnmounted(() => {
           <div class="grid grid-cols-2 gap-2.5">
             <button
               type="button"
-              class="flex items-center justify-center gap-1.5 py-2.5 rounded-xl bg-primary text-white text-[13px] font-semibold active:scale-[0.98] transition-transform shadow-sm"
+              class="flex items-center justify-center py-2.5 px-2 rounded-xl bg-primary text-white text-[13px] font-semibold active:scale-[0.98] transition-transform shadow-sm whitespace-nowrap"
               :disabled="decodingQr"
               @click="triggerQrScan"
             >
-              <Loader2 v-if="decodingQr" class="w-4 h-4 animate-spin" />
-              <Camera v-else class="w-4 h-4" />
-              <span>{{ decodingQr ? '扫码中…' : '扫一扫 / 相册识别' }}</span>
+              <Loader2 v-if="decodingQr" class="w-4 h-4 mr-1.5 animate-spin shrink-0" />
+              <Camera v-else class="w-4 h-4 mr-1.5 shrink-0" />
+              <span>{{ decodingQr ? '扫码中…' : '扫一扫 / 相册' }}</span>
             </button>
             <button
               type="button"
-              class="flex items-center justify-center gap-1.5 py-2.5 rounded-xl bg-black/[0.05] dark:bg-white/[0.08] text-black/80 dark:text-white/90 text-[13px] font-semibold active:scale-[0.98] transition-transform"
+              class="flex items-center justify-center py-2.5 px-2 rounded-xl bg-black/[0.05] dark:bg-white/[0.08] text-black/80 dark:text-white/90 text-[13px] font-semibold active:scale-[0.98] transition-transform whitespace-nowrap"
               @click="pasteClipboard"
             >
-              <ClipboardPaste class="w-4 h-4" />
+              <ClipboardPaste class="w-4 h-4 mr-1.5 shrink-0" />
               <span>粘贴剪贴板</span>
             </button>
           </div>
@@ -624,7 +627,7 @@ onUnmounted(() => {
           <textarea
             v-model="remoteInput"
             rows="4"
-            placeholder="粘贴对方发来的 SL1:eyJ2Ijox... 口令（支持整段微信分享文案自动提取）"
+            placeholder="粘贴对方发来的 SL2:... 或 SL1:... 口令（支持整段微信分享文案自动提取）"
             class="w-full rounded-xl bg-black/[0.04] dark:bg-white/[0.06] px-3 py-2.5 text-xs font-mono text-black/90 dark:text-white/90 placeholder:text-black/35 dark:placeholder:text-white/35 outline-none focus:ring-2 focus:ring-primary/30 resize-none"
           />
 
@@ -637,7 +640,7 @@ onUnmounted(() => {
             v-if="parsedRemote"
             class="rounded-xl bg-primary/[0.07] border border-primary/20 p-3 space-y-2"
           >
-            <div class="flex items-center justify-between gap-2">
+            <div class="flex items-center justify-between space-x-2">
               <span class="text-sm font-bold text-black/90 dark:text-white/95 truncate">
                 {{ parsedRemote.name }}
               </span>
@@ -648,11 +651,11 @@ onUnmounted(() => {
             <div class="text-[11px] font-mono text-black/50 dark:text-white/50">
               指纹 {{ parsedRemote.fp.slice(0, 14).toUpperCase() }}… · NAT: {{ parsedRemote.nat }}
             </div>
-            <div class="flex flex-wrap gap-1.5">
+            <div class="flex flex-wrap -mb-1.5">
               <span
                 v-for="c in parsedRemote.c"
                 :key="c.a"
-                class="px-2 py-0.5 rounded text-[10px] font-semibold"
+                class="px-2 py-0.5 rounded text-[10px] font-semibold mr-1.5 mb-1.5"
                 :class="candidateClass(c.t)"
               >
                 {{ candidateLabel(c.t) }}
@@ -664,32 +667,32 @@ onUnmounted(() => {
           <div class="space-y-2 pt-1">
             <button
               type="button"
-              class="w-full flex items-center justify-center gap-2 py-3 rounded-xl bg-primary text-white text-sm font-semibold shadow-sm active:scale-[0.985] transition-transform disabled:opacity-40"
+              class="w-full flex items-center justify-center py-3 px-3 rounded-xl bg-primary text-white text-sm font-semibold shadow-sm active:scale-[0.985] transition-transform disabled:opacity-40"
               :disabled="!parsedRemote || connecting || punching"
               @click="handleConnect('connect')"
             >
-              <Loader2 v-if="connecting" class="w-4 h-4 animate-spin" />
-              <Sparkles v-else class="w-4 h-4" />
+              <Loader2 v-if="connecting" class="w-4 h-4 mr-2 animate-spin shrink-0" />
+              <Sparkles v-else class="w-4 h-4 mr-2 shrink-0" />
               <span>{{ connecting ? '正在并发竞速直连…' : '一键并发竞速直连' }}</span>
             </button>
 
             <button
               v-if="!punching"
               type="button"
-              class="w-full flex items-center justify-center gap-1.5 py-2.5 rounded-xl bg-violet-500/12 text-violet-600 dark:text-violet-400 text-xs font-semibold active:scale-[0.985] transition-transform disabled:opacity-40"
+              class="w-full flex items-center justify-center py-2.5 px-3 rounded-xl bg-violet-500/15 text-violet-600 dark:text-violet-400 text-xs font-semibold active:scale-[0.985] transition-transform disabled:opacity-40"
               :disabled="!parsedRemote || connecting"
               @click="handleConnect('punch')"
             >
-              <Radio class="w-4 h-4" />
+              <Radio class="w-4 h-4 mr-1.5 shrink-0" />
               <span>双端 NAT 穿透：发起双向 UDP 打洞 (25s)</span>
             </button>
             <button
               v-else
               type="button"
-              class="w-full flex items-center justify-center gap-1.5 py-2.5 rounded-xl bg-red-500/15 text-red-600 dark:text-red-400 text-xs font-semibold active:scale-[0.985] transition-transform"
+              class="w-full flex items-center justify-center py-2.5 px-3 rounded-xl bg-red-500/15 text-red-600 dark:text-red-400 text-xs font-semibold active:scale-[0.985] transition-transform"
               @click="cancelPunch"
             >
-              <Loader2 class="w-4 h-4 animate-spin" />
+              <Loader2 class="w-4 h-4 mr-1.5 animate-spin shrink-0" />
               <span>双向打洞中（剩余 {{ punchCountdown }}s）· 点击停止</span>
             </button>
           </div>
@@ -697,11 +700,11 @@ onUnmounted(() => {
           <!-- 失败提示 -->
           <div
             v-if="connectError"
-            class="rounded-xl bg-amber-500/10 border border-amber-500/25 p-3 text-xs text-amber-800 dark:text-amber-300 space-y-1"
+            class="rounded-xl bg-amber-500/10 border border-amber-500/25 p-3 text-xs text-amber-800 dark:text-amber-300 space-y-1 break-words"
           >
             <div class="font-semibold">直连未成功：{{ connectError }}</div>
             <p class="opacity-85 leading-relaxed">
-              若双方都在 IPv4 NAT 后，请先切到「我的二维码 / 口令」复制你的 SL1 口令发给对方，随后双方在 10 秒内同时点击「发起双向 UDP 打洞」。
+              若双方都在 IPv4 NAT 后，请先切到「我的二维码 / 口令」复制你的连接口令发给对方，随后双方在 10 秒内同时点击「发起双向 UDP 打洞」。
             </p>
           </div>
         </div>
@@ -711,17 +714,17 @@ onUnmounted(() => {
           v-if="connectedState"
           class="sl-card p-4 border border-emerald-500/30 bg-emerald-500/[0.06] space-y-3"
         >
-          <div class="flex items-start gap-3">
+          <div class="flex items-start space-x-3">
             <div class="w-10 h-10 rounded-xl bg-emerald-500 text-white flex items-center justify-center shrink-0">
               <CheckCircle2 class="w-5 h-5" />
             </div>
             <div class="min-w-0 flex-1">
-              <div class="flex items-center gap-2 flex-wrap">
-                <span class="text-sm font-bold text-black/90 dark:text-white/95">
+              <div class="flex items-center flex-wrap -mb-1">
+                <span class="text-sm font-bold text-black/90 dark:text-white/95 mr-2 mb-1">
                   已直连 {{ connectedState.peer.name }}
                 </span>
                 <span
-                  class="px-1.5 py-0.5 rounded text-[10px] font-semibold"
+                  class="px-1.5 py-0.5 rounded text-[10px] font-semibold mb-1"
                   :class="candidateClass(connectedState.result.candidateType)"
                 >
                   {{ candidateLabel(connectedState.result.candidateType) }}
@@ -735,12 +738,12 @@ onUnmounted(() => {
 
           <button
             type="button"
-            class="w-full flex items-center justify-center gap-1.5 py-2.5 rounded-xl bg-emerald-600 text-white text-sm font-semibold active:scale-[0.98] transition-transform"
+            class="w-full flex items-center justify-center py-2.5 px-3 rounded-xl bg-emerald-600 text-white text-sm font-semibold active:scale-[0.98] transition-transform"
             @click="goChatWithPeer(connectedState.peer)"
           >
-            <MessageSquare class="w-4 h-4" />
+            <MessageSquare class="w-4 h-4 mr-1.5 shrink-0" />
             <span>立即进入加密聊天</span>
-            <ArrowRight class="w-4 h-4" />
+            <ArrowRight class="w-4 h-4 ml-1.5 shrink-0" />
           </button>
         </div>
       </div>

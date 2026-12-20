@@ -255,27 +255,27 @@ function handleClearAll() {
         />
 
         <div class="mt-3 flex items-center space-x-2">
-          <k-button outline rounded class="flex-1" @click="pasteFromSystem">
+          <k-button outline rounded class="flex-1 whitespace-nowrap" @click="pasteFromSystem">
             读取剪贴板
           </k-button>
           <k-button
             v-if="draftUrl"
             tonal
             rounded
-            class="flex-1"
+            class="flex-1 whitespace-nowrap"
             :disabled="sending"
             @click="handleSend(true)"
           >
-            <ExternalLink class="w-4 h-4 mr-1" />
+            <ExternalLink class="w-4 h-4 mr-1 shrink-0" />
             <span>对方打开</span>
           </k-button>
           <k-button
             rounded
-            class="flex-1"
+            class="flex-1 whitespace-nowrap"
             :disabled="!draftText.trim() || sending"
             @click="handleSend(false)"
           >
-            <Send class="w-4 h-4 mr-1" />
+            <Send class="w-4 h-4 mr-1 shrink-0" />
             <span>立即同步</span>
           </k-button>
         </div>
@@ -324,19 +324,19 @@ function handleClearAll() {
               </div>
 
               <div class="ml-3 min-w-0 flex-1">
-                <div class="flex items-center flex-wrap gap-1.5 text-[11px] font-medium text-black/50 dark:text-white/50">
-                  <span class="truncate">{{ item.sourcePeerName }} · {{ formatRelativeTime(item.createdAt) }}</span>
+                <div class="flex items-center flex-wrap -mb-1 text-[11px] font-medium text-black/50 dark:text-white/50">
+                  <span class="truncate mr-1.5 mb-1">{{ item.sourcePeerName }} · {{ formatRelativeTime(item.createdAt) }}</span>
                   <span
                     v-if="item.copiedToSystem"
-                    class="inline-flex items-center px-1.5 py-0.5 rounded-full bg-emerald-500/15 text-emerald-600 dark:text-emerald-400 text-[10px]"
+                    class="inline-flex items-center px-1.5 py-0.5 rounded-full bg-emerald-500/15 text-emerald-600 dark:text-emerald-400 text-[10px] mr-1.5 mb-1"
                   >
-                    <CheckCircle2 class="w-2.5 h-2.5 mr-0.5" /> 已写入剪贴板
+                    <CheckCircle2 class="w-2.5 h-2.5 mr-0.5 shrink-0" /> 已写入剪贴板
                   </span>
                   <span
                     v-if="item.openedInBrowser"
-                    class="inline-flex items-center px-1.5 py-0.5 rounded-full bg-sky-500/15 text-sky-600 dark:text-sky-300 text-[10px]"
+                    class="inline-flex items-center px-1.5 py-0.5 rounded-full bg-sky-500/15 text-sky-600 dark:text-sky-300 text-[10px] mr-1.5 mb-1"
                   >
-                    <Globe class="w-2.5 h-2.5 mr-0.5" /> 浏览器已打开
+                    <Globe class="w-2.5 h-2.5 mr-0.5 shrink-0" /> 浏览器已打开
                   </span>
                 </div>
 
@@ -367,41 +367,41 @@ function handleClearAll() {
           </div>
 
           <!-- 快捷操作栏（复制 / 验证码提取 / 双向浏览器打开） -->
-          <div class="mt-2.5 pt-2.5 border-t border-black/[0.05] dark:border-white/[0.07] flex items-center flex-wrap gap-2">
+          <div class="mt-2.5 pt-2.5 border-t border-black/[0.05] dark:border-white/[0.07] flex items-center flex-wrap -mb-1.5">
             <button
               type="button"
-              class="inline-flex items-center px-2.5 py-1 rounded-full text-xs font-medium bg-black/[0.05] dark:bg-white/10 text-black/80 dark:text-white/85 active:scale-95 transition-transform"
+              class="inline-flex items-center px-2.5 py-1 rounded-full text-xs font-medium bg-black/[0.05] dark:bg-white/10 text-black/80 dark:text-white/85 active:scale-95 transition-transform mr-2 mb-1.5"
               @click="copyContent(item.content)"
             >
-              <Copy class="w-3 h-3 mr-1" />
+              <Copy class="w-3 h-3 mr-1 shrink-0" />
               <span>复制内容</span>
             </button>
 
             <button
               v-if="item.otpCode"
               type="button"
-              class="inline-flex items-center px-2.5 py-1 rounded-full text-xs font-semibold bg-amber-500/15 text-amber-600 dark:text-amber-300 active:scale-95 transition-transform"
+              class="inline-flex items-center px-2.5 py-1 rounded-full text-xs font-semibold bg-amber-500/15 text-amber-600 dark:text-amber-300 active:scale-95 transition-transform mr-2 mb-1.5"
               @click="copyContent(item.otpCode, `验证码 ${item.otpCode}`)"
             >
-              <KeyRound class="w-3 h-3 mr-1" />
+              <KeyRound class="w-3 h-3 mr-1 shrink-0" />
               <span>复制验证码 {{ item.otpCode }}</span>
             </button>
 
             <template v-if="extractFirstUrl(item.content)">
               <button
                 type="button"
-                class="inline-flex items-center px-2.5 py-1 rounded-full text-xs font-semibold bg-primary/15 text-primary active:scale-95 transition-transform"
+                class="inline-flex items-center px-2.5 py-1 rounded-full text-xs font-semibold bg-primary/15 text-primary active:scale-95 transition-transform mr-2 mb-1.5"
                 @click="handleOpenOnPeer(item)"
               >
-                <ExternalLink class="w-3 h-3 mr-1" />
+                <ExternalLink class="w-3 h-3 mr-1 shrink-0" />
                 <span>对方浏览器打开</span>
               </button>
               <button
                 type="button"
-                class="inline-flex items-center px-2.5 py-1 rounded-full text-xs font-medium bg-sky-500/15 text-sky-600 dark:text-sky-300 active:scale-95 transition-transform"
+                class="inline-flex items-center px-2.5 py-1 rounded-full text-xs font-medium bg-sky-500/15 text-sky-600 dark:text-sky-300 active:scale-95 transition-transform mr-2 mb-1.5"
                 @click="handleOpenLocally(item)"
               >
-                <Globe class="w-3 h-3 mr-1" />
+                <Globe class="w-3 h-3 mr-1 shrink-0" />
                 <span>本机打开</span>
               </button>
             </template>

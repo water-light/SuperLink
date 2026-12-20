@@ -14,7 +14,7 @@
     <!-- 顶部新消息悬浮弹窗横幅（点击直达回复） -->
     <div
       v-if="chatStore.incomingPopup"
-      class="fixed inset-x-3 z-[80] flex items-center gap-3 px-3.5 py-3 rounded-2xl bg-white/95 dark:bg-[#1e222e]/95 backdrop-blur-xl shadow-xl border border-[#007aff]/25 active:scale-[0.985] transition-transform"
+      class="fixed left-3 right-3 z-[80] flex items-center space-x-3 px-3.5 py-3 rounded-2xl bg-white/95 dark:bg-[#1e222e]/95 backdrop-blur-xl shadow-xl border border-[#007aff]/25 active:scale-[0.985] transition-transform"
       style="top: calc(10px + env(safe-area-inset-top, 0px))"
       @click="openChatFromPopup"
     >
@@ -33,7 +33,7 @@
         <MessageSquare v-else class="w-5 h-5" />
       </div>
       <div class="min-w-0 flex-1">
-        <div class="flex items-center justify-between gap-2">
+        <div class="flex items-center justify-between space-x-2">
           <span class="text-[13.5px] font-bold text-black/90 dark:text-white/95 truncate">
             {{ chatStore.incomingPopup.senderName }}
           </span>
