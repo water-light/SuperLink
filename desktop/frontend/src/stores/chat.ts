@@ -11,6 +11,7 @@ import type {
   PeerDevice,
 } from '../types/superlink'
 import { formatHostPort, useDeviceStore } from './device'
+import { parseStickerPayload, type BuiltinSticker } from '../utils/stickers'
 
 const STORAGE_KEY = 'superlink-desktop:chat:v1'
 const MAX_MSGS_PER_PEER = 200
@@ -91,9 +92,9 @@ export const useChatStore = defineStore('desktop-chat', () => {
       for (const [pid, list] of Object.entries(messagesByPeer.value)) {
         trimmedMsgs[pid] = list.slice(-MAX_MSGS_PER_PEER).map((m) => ({
           ...m,
-          // Keep storage light: omit huge inline base64 previews > 120KB
+          // Keep storage light: omit huge inline base64 previews > 460KB
           previewDataUrl:
-            m.previewDataUrl && m.previewDataUrl.length < 120_000 ? m.previewDataUrl : undefined,
+            m.previewDataUrl && m.previewDataUrl.length < 460_000 ? m.previewDataUrl : undefined,
         }))
       }
       const payload: PersistedChatState = {
@@ -202,6 +203,8 @@ export const useChatStore = defineStore('desktop-chat', () => {
   function formatPreviewLine(msg: ChatMessage): string {
     if (msg.type === 'image') return `[图片] ${msg.fileName || msg.content}`
     if (msg.type === 'file') return `[文件] ${msg.fileName || msg.content}`
+    if (msg.type === 'sticker') return `[表情] ${msg.stickerLabel || msg.stickerEmoji || '贴纸'}`
+    if (msg.type === 'custom_sticker') return '[自定义表情包]'
     return msg.content.replace(/\s+/g, ' ').slice(0, 60)
   }
 
@@ -252,6 +255,47 @@ export const useChatStore = defineStore('desktop-chat', () => {
     persist()
   }
 
+  async function sendReadReceipt(peerId: string) {
+    if (!peerId) return
+    const list = messagesByPeer.value[peerId]
+    if (!list || list.length === 0) return
+
+    const unacked = list.filter((m) => m.direction === 'incoming' && !m.readReceiptSent)
+    if (unacked.length === 0) return
+
+    const live = deviceStore.peers.find((p) => p.id === peerId)
+    const meta = metaByPeer.value[peerId]
+    const ip = live?.ip || meta?.ip
+    const port = live?.port || meta?.port || 4433
+    if (!ip) return
+
+    const ids = unacked.map((m) => m.id)
+    unacked.forEach((m) => {
+      m.readReceiptSent = true
+    })
+    persist()
+
+    const local = deviceStore.localDevice
+    try {
+      await SharelibService.QUICSendChat({
+        addr: formatHostPort(ip, port),
+        msgId: `rr_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+        senderId: local.id,
+        senderName: local.name,
+        senderPlatform: local.platform,
+        content: JSON.stringify({ messageIds: ids, readAtMs: Date.now() }),
+        contentType: 'read_receipt',
+        replyToId: '',
+        replyPreview: '',
+      })
+    } catch {
+      // Revert so next open/focus retries automatically when peer comes back online
+      unacked.forEach((m) => {
+        m.readReceiptSent = false
+      })
+    }
+  }
+
   function setChatTabActive(active: boolean) {
     isChatTabActive.value = active
     if (active) {
@@ -260,6 +304,7 @@ export const useChatStore = defineStore('desktop-chat', () => {
       }
       if (activePeerId.value) {
         unreadByPeer.value[activePeerId.value] = 0
+        void sendReadReceipt(activePeerId.value)
       }
     }
   }
@@ -267,6 +312,7 @@ export const useChatStore = defineStore('desktop-chat', () => {
   function openThread(peerId: string) {
     activePeerId.value = peerId
     unreadByPeer.value[peerId] = 0
+    void sendReadReceipt(peerId)
   }
 
   function clearThread(peerId: string) {
@@ -314,6 +360,111 @@ export const useChatStore = defineStore('desktop-chat', () => {
         senderPlatform: local.platform,
         content,
         contentType: type,
+        replyToId: msg.replyToId || '',
+        replyPreview: msg.replyPreview || '',
+      })
+      updateMessageStatus(peer.id, msgId, 'delivered')
+    } catch (err) {
+      updateMessageStatus(
+        peer.id,
+        msgId,
+        'failed',
+        err instanceof Error ? err.message : String(err),
+      )
+    }
+
+    return msg
+  }
+
+  async function sendSticker(
+    peer: PeerDevice,
+    sticker: BuiltinSticker,
+    replyTo?: ChatMessage | null,
+  ): Promise<ChatMessage> {
+    const now = Date.now()
+    const msgId = `st_${now}_${Math.random().toString(36).slice(2, 6)}`
+    const local = deviceStore.localDevice
+    const payload = JSON.stringify(sticker)
+
+    const msg: ChatMessage = {
+      id: msgId,
+      peerId: peer.id,
+      direction: 'outgoing',
+      senderName: local.name,
+      type: 'sticker',
+      content: payload,
+      stickerEmoji: sticker.emoji,
+      stickerLabel: sticker.label,
+      stickerBg: sticker.bg,
+      createdAt: now,
+      status: 'sending',
+      replyToId: replyTo?.id,
+      replyPreview: replyTo ? formatPreviewLine(replyTo).slice(0, 80) : undefined,
+    }
+
+    appendMessage(peer.id, msg)
+    ensureMeta(peer.id, peer.name, peer.platform, peer.ip, peer.port, formatPreviewLine(msg), now)
+
+    try {
+      await SharelibService.QUICSendChat({
+        addr: formatHostPort(peer.ip, peer.port),
+        msgId,
+        senderId: local.id,
+        senderName: local.name,
+        senderPlatform: local.platform,
+        content: payload,
+        contentType: 'sticker',
+        replyToId: msg.replyToId || '',
+        replyPreview: msg.replyPreview || '',
+      })
+      updateMessageStatus(peer.id, msgId, 'delivered')
+    } catch (err) {
+      updateMessageStatus(
+        peer.id,
+        msgId,
+        'failed',
+        err instanceof Error ? err.message : String(err),
+      )
+    }
+
+    return msg
+  }
+
+  async function sendCustomSticker(
+    peer: PeerDevice,
+    dataUrl: string,
+    replyTo?: ChatMessage | null,
+  ): Promise<ChatMessage> {
+    const now = Date.now()
+    const msgId = `cst_${now}_${Math.random().toString(36).slice(2, 6)}`
+    const local = deviceStore.localDevice
+
+    const msg: ChatMessage = {
+      id: msgId,
+      peerId: peer.id,
+      direction: 'outgoing',
+      senderName: local.name,
+      type: 'custom_sticker',
+      content: dataUrl,
+      previewDataUrl: dataUrl,
+      createdAt: now,
+      status: 'sending',
+      replyToId: replyTo?.id,
+      replyPreview: replyTo ? formatPreviewLine(replyTo).slice(0, 80) : undefined,
+    }
+
+    appendMessage(peer.id, msg)
+    ensureMeta(peer.id, peer.name, peer.platform, peer.ip, peer.port, formatPreviewLine(msg), now)
+
+    try {
+      await SharelibService.QUICSendChat({
+        addr: formatHostPort(peer.ip, peer.port),
+        msgId,
+        senderId: local.id,
+        senderName: local.name,
+        senderPlatform: local.platform,
+        content: dataUrl,
+        contentType: 'custom_sticker',
         replyToId: msg.replyToId || '',
         replyPreview: msg.replyPreview || '',
       })
@@ -494,9 +645,44 @@ export const useChatStore = defineStore('desktop-chat', () => {
     }
   }
 
+  function applyReadReceipt(peerId: string, rawPayload: string) {
+    let messageIds: string[] = []
+    let readAtMs = Date.now()
+    try {
+      const parsed = JSON.parse(rawPayload) as { messageIds?: string[]; readAtMs?: number }
+      if (Array.isArray(parsed.messageIds)) messageIds = parsed.messageIds
+      if (typeof parsed.readAtMs === 'number' && parsed.readAtMs > 0) readAtMs = parsed.readAtMs
+    } catch {
+      // ignore malformed payload
+    }
+
+    const list = messagesByPeer.value[peerId]
+    if (!list || list.length === 0) return
+    const idSet = new Set(messageIds)
+    let changed = false
+    for (const m of list) {
+      if (m.direction !== 'outgoing' || m.status === 'failed' || m.status === 'read') continue
+      const matched =
+        idSet.size > 0
+          ? idSet.has(m.id) || (m.transferId ? idSet.has(m.transferId) : false)
+          : m.createdAt <= readAtMs
+      if (matched) {
+        m.status = 'read'
+        m.readAt = readAtMs
+        changed = true
+      }
+    }
+    if (changed) persist()
+  }
+
   function handleIncomingChat(ev: QUICChatEvent): { peerId: string; msg: ChatMessage } | null {
     if (!ev?.content) return null
     const peerId = resolvePeerId(ev.senderId, ev.remoteAddr, ev.senderName)
+    if (ev.contentType === 'read_receipt') {
+      applyReadReceipt(peerId, ev.content)
+      return null
+    }
+
     const ip = extractIP(ev.remoteAddr)
     const live = deviceStore.peers.find((p) => p.id === peerId)
     const senderName = live?.name || ev.senderName || ip || '局域网设备'
@@ -504,10 +690,26 @@ export const useChatStore = defineStore('desktop-chat', () => {
     const port = live?.port || 4433
     const ts = ev.timestampMs || Date.now()
 
-    const msgType: ChatMessageType =
-      ev.contentType === 'url' || ev.contentType === 'code'
-        ? ev.contentType
-        : classifyChatContent(ev.content)
+    let msgType: ChatMessageType = classifyChatContent(ev.content)
+    let stickerEmoji: string | undefined
+    let stickerLabel: string | undefined
+    let stickerBg: string | undefined
+    let previewDataUrl: string | undefined
+
+    if (ev.contentType === 'url' || ev.contentType === 'code') {
+      msgType = ev.contentType
+    } else if (ev.contentType === 'sticker') {
+      const st = parseStickerPayload(ev.content)
+      if (st) {
+        msgType = 'sticker'
+        stickerEmoji = st.emoji
+        stickerLabel = st.label
+        stickerBg = st.bg
+      }
+    } else if (ev.contentType === 'custom_sticker' && ev.content.startsWith('data:image/')) {
+      msgType = 'custom_sticker'
+      previewDataUrl = ev.content
+    }
 
     const msg: ChatMessage = {
       id: ev.id || `in_${ts}_${Math.random().toString(36).slice(2, 6)}`,
@@ -516,6 +718,10 @@ export const useChatStore = defineStore('desktop-chat', () => {
       senderName,
       type: msgType,
       content: ev.content,
+      stickerEmoji,
+      stickerLabel,
+      stickerBg,
+      previewDataUrl,
       createdAt: ts,
       status: 'delivered',
       replyToId: ev.replyToId || undefined,
@@ -525,7 +731,14 @@ export const useChatStore = defineStore('desktop-chat', () => {
     appendMessage(peerId, msg)
     ensureMeta(peerId, senderName, platform, ip || live?.ip || '', port, formatPreviewLine(msg), ts)
 
-    if (!isChatTabActive.value || activePeerId.value !== peerId) {
+    const isViewingNow =
+      isChatTabActive.value &&
+      activePeerId.value === peerId &&
+      (typeof document === 'undefined' || document.visibilityState === 'visible')
+
+    if (isViewingNow) {
+      void sendReadReceipt(peerId)
+    } else {
       unreadByPeer.value[peerId] = (unreadByPeer.value[peerId] ?? 0) + 1
     }
 
@@ -564,7 +777,14 @@ export const useChatStore = defineStore('desktop-chat', () => {
     appendMessage(peerId, msg)
     ensureMeta(peerId, senderName, platform, ip || live?.ip || '', port, formatPreviewLine(msg), ts)
 
-    if (!isChatTabActive.value || activePeerId.value !== peerId) {
+    const isViewingNow =
+      isChatTabActive.value &&
+      activePeerId.value === peerId &&
+      (typeof document === 'undefined' || document.visibilityState === 'visible')
+
+    if (isViewingNow) {
+      void sendReadReceipt(peerId)
+    } else {
       unreadByPeer.value[peerId] = (unreadByPeer.value[peerId] ?? 0) + 1
     }
   }
@@ -580,8 +800,11 @@ export const useChatStore = defineStore('desktop-chat', () => {
     totalUnread,
     setChatTabActive,
     openThread,
+    sendReadReceipt,
     clearThread,
     sendText,
+    sendSticker,
+    sendCustomSticker,
     retryMessage,
     sendFilesInChat,
     handleTransferProgress,

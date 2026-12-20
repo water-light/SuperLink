@@ -119,3 +119,4 @@ func isTeredoOr6to4(ip net.IP) bool {
 	}
 	return false
 }
+

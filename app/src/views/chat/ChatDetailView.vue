@@ -11,11 +11,15 @@ import {
   ExternalLink,
   FileText,
   Globe,
+  Heart,
   Image as ImageIcon,
   MessageSquare,
   Paperclip,
+  Plus,
   RotateCcw,
   Send,
+  Smile,
+  Sparkles,
   Trash2,
   X,
 } from 'lucide-vue-next'
@@ -26,6 +30,17 @@ import { useClipboardStore } from '@/stores/clipboard'
 import { useUiStore } from '@/stores/ui'
 import type { ChatMessage } from '@/types/superlink'
 import { formatBytes, formatPlatformLabel } from '@/utils/format'
+import {
+  BUILTIN_STICKERS,
+  EMOJI_CATEGORIES,
+  encodeImageFileToStickerDataUrl,
+  loadCustomStickers,
+  loadRecentEmojis,
+  recordRecentEmoji,
+  saveCustomStickers,
+  type BuiltinSticker,
+  type CustomSticker,
+} from '@/utils/stickers'
 
 defineOptions({ name: 'ChatDetailView' })
 
@@ -43,6 +58,20 @@ const draftText = ref('')
 const replyTo = ref<ChatMessage | null>(null)
 const listRef = ref<HTMLElement | null>(null)
 const inputRef = ref<HTMLTextAreaElement | null>(null)
+
+// 表情包抽屉状态
+const showStickerDrawer = ref(false)
+const stickerTab = ref<'stickers' | 'emoji' | 'custom'>('stickers')
+const activeEmojiCat = ref(EMOJI_CATEGORIES[0]!.id)
+const recentEmojis = ref<string[]>(loadRecentEmojis())
+const customStickers = ref<CustomSticker[]>(loadCustomStickers())
+const customStickerInputRef = ref<HTMLInputElement | null>(null)
+
+function handleVisibilityChange() {
+  if (document.visibilityState === 'visible' && peerId.value) {
+    void chatStore.sendReadReceipt(peerId.value)
+  }
+}
 
 const navbarColors = {
   bgIos: 'bg-transparent',
@@ -69,6 +98,7 @@ async function scrollToBottom(smooth = false) {
 }
 
 onMounted(() => {
+  document.addEventListener('visibilitychange', handleVisibilityChange)
   if (peerId.value) {
     chatStore.enterDetail(peerId.value)
   }
@@ -76,6 +106,7 @@ onMounted(() => {
 })
 
 onUnmounted(() => {
+  document.removeEventListener('visibilitychange', handleVisibilityChange)
   if (peerId.value) {
     chatStore.leaveDetail(peerId.value)
   }
@@ -157,6 +188,92 @@ function handleClear() {
   chatStore.clearThread(peerId.value)
   uiStore.showToast('已清空聊天记录')
 }
+
+function toggleStickerDrawer() {
+  showStickerDrawer.value = !showStickerDrawer.value
+  if (showStickerDrawer.value) {
+    inputRef.value?.blur()
+    void scrollToBottom(true)
+  }
+}
+
+function insertEmoji(emoji: string) {
+  draftText.value += emoji
+  recentEmojis.value = recordRecentEmoji(emoji)
+}
+
+async function handleSendSticker(sticker: BuiltinSticker) {
+  const target = peer.value
+  if (!target) return
+  const quoted = replyTo.value
+  replyTo.value = null
+  showStickerDrawer.value = false
+  await chatStore.sendSticker(target, sticker, quoted)
+  void scrollToBottom(true)
+}
+
+async function handleSendCustomSticker(sticker: CustomSticker) {
+  const target = peer.value
+  if (!target) return
+  const quoted = replyTo.value
+  replyTo.value = null
+  showStickerDrawer.value = false
+  await chatStore.sendCustomSticker(target, sticker.dataUrl, quoted)
+  void scrollToBottom(true)
+}
+
+function triggerAddCustomSticker() {
+  customStickerInputRef.value?.click()
+}
+
+async function handleCustomStickerPicked(e: Event) {
+  const input = e.target as HTMLInputElement
+  const files = Array.from(input.files || [])
+  input.value = ''
+  if (files.length === 0) return
+
+  let added = 0
+  for (const f of files) {
+    try {
+      const dataUrl = await encodeImageFileToStickerDataUrl(f)
+      if (!dataUrl.startsWith('data:image/')) continue
+      if (customStickers.value.some((s) => s.dataUrl === dataUrl)) continue
+      customStickers.value.unshift({
+        id: `cst_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+        dataUrl,
+        label: f.name,
+        createdAt: Date.now(),
+      })
+      added++
+    } catch {
+      // skip invalid file
+    }
+  }
+  if (added > 0) {
+    saveCustomStickers(customStickers.value)
+    uiStore.showToast(`已收藏 ${added} 个表情包`)
+  }
+}
+
+function saveStickerToCollection(dataUrl?: string) {
+  if (!dataUrl || !dataUrl.startsWith('data:image/')) return
+  if (customStickers.value.some((s) => s.dataUrl === dataUrl)) {
+    uiStore.showToast('该表情已在收藏夹中')
+    return
+  }
+  customStickers.value.unshift({
+    id: `cst_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+    dataUrl,
+    createdAt: Date.now(),
+  })
+  saveCustomStickers(customStickers.value)
+  uiStore.showToast('已添加到「收藏表情包」')
+}
+
+function deleteCustomSticker(id: string) {
+  customStickers.value = customStickers.value.filter((s) => s.id !== id)
+  saveCustomStickers(customStickers.value)
+}
 </script>
 
 <template>
@@ -217,7 +334,51 @@ function handleClear() {
             class="max-w-[82%] flex flex-col"
             :class="msg.direction === 'outgoing' ? 'items-end' : 'items-start'"
           >
+            <!-- 无边框大表情贴纸 -->
+            <template v-if="msg.type === 'sticker'">
+              <div
+                v-if="msg.replyPreview"
+                class="mb-1 px-2 py-1 rounded-lg text-[11px] truncate border-l-2 border-[#007aff] bg-black/[0.04] dark:bg-white/[0.08] text-black/55 dark:text-white/60 max-w-[220px]"
+              >
+                {{ msg.replyPreview }}
+              </div>
+              <div
+                class="w-[108px] h-[108px] rounded-[22px] flex flex-col items-center justify-center gap-1.5 text-white shadow-md select-none"
+                :style="{ background: msg.stickerBg || 'linear-gradient(135deg, #3b82f6, #6366f1)' }"
+              >
+                <span class="text-[44px] leading-none drop-shadow-sm">{{ msg.stickerEmoji || '✨' }}</span>
+                <span class="text-[11.5px] font-bold px-2.5 py-0.5 rounded-full bg-black/20">
+                  {{ msg.stickerLabel || '表情' }}
+                </span>
+              </div>
+            </template>
+
+            <!-- 无边框自定义图片/GIF 表情包 -->
+            <template v-else-if="msg.type === 'custom_sticker'">
+              <div
+                v-if="msg.replyPreview"
+                class="mb-1 px-2 py-1 rounded-lg text-[11px] truncate border-l-2 border-[#007aff] bg-black/[0.04] dark:bg-white/[0.08] text-black/55 dark:text-white/60 max-w-[220px]"
+              >
+                {{ msg.replyPreview }}
+              </div>
+              <div class="relative rounded-2xl overflow-hidden bg-black/[0.04] dark:bg-white/[0.06] shadow-sm">
+                <img
+                  :src="msg.previewDataUrl || msg.content"
+                  alt="表情包"
+                  class="block max-w-[144px] max-h-[144px] min-w-[82px] min-h-[82px] object-contain"
+                />
+                <button
+                  type="button"
+                  class="absolute right-1.5 bottom-1.5 px-2 py-0.5 rounded-full bg-black/60 text-white text-[10px] font-semibold inline-flex items-center gap-0.5 active:scale-95"
+                  @click="saveStickerToCollection(msg.previewDataUrl || msg.content)"
+                >
+                  <Heart class="w-2.5 h-2.5" /> 存表情
+                </button>
+              </div>
+            </template>
+
             <div
+              v-else
               class="rounded-2xl px-3.5 py-2.5 text-[14px] leading-relaxed shadow-sm break-words select-text"
               :class="
                 msg.direction === 'outgoing'
@@ -316,13 +477,19 @@ function handleClear() {
               </div>
             </div>
 
-            <!-- 时间、送达状态与快捷操作 -->
+            <!-- 时间、已读/送达状态与快捷操作 -->
             <div class="mt-1 px-1 flex items-center space-x-2 text-[11px] text-black/45 dark:text-white/45">
               <span class="sl-mono-pill">{{ formatMsgTime(msg.createdAt) }}</span>
               <template v-if="msg.direction === 'outgoing'">
                 <span v-if="msg.status === 'sending'">发送中…</span>
-                <span v-else-if="msg.status === 'delivered'" class="inline-flex items-center text-emerald-500">
-                  <CheckCheck class="w-3 h-3 mr-0.5" /> 已送达
+                <span
+                  v-else-if="msg.status === 'read'"
+                  class="inline-flex items-center text-[#007aff] dark:text-[#3b9eff] font-semibold"
+                >
+                  <CheckCheck class="w-3.5 h-3.5 mr-0.5" /> 已读
+                </span>
+                <span v-else-if="msg.status === 'delivered'" class="inline-flex items-center">
+                  <Check class="w-3 h-3 mr-0.5" /> 已送达
                 </span>
                 <button
                   v-else
@@ -341,7 +508,7 @@ function handleClear() {
                 <CornerUpLeft class="w-3 h-3" />
               </button>
               <button
-                v-if="msg.type !== 'image' && msg.type !== 'file'"
+                v-if="msg.type === 'text' || msg.type === 'url' || msg.type === 'code'"
                 type="button"
                 class="opacity-75 active:opacity-100"
                 @click="copyMessageText(msg.content)"
@@ -353,59 +520,252 @@ function handleClear() {
         </div>
       </div>
 
-      <!-- 底部输入栏 -->
+      <!-- 底部输入栏 + 表情包抽屉 -->
       <div
-        class="shrink-0 px-3 pt-2 bg-white/90 dark:bg-[#161922]/92 backdrop-blur-xl border-t border-black/[0.07] dark:border-white/[0.1]"
-        style="padding-bottom: calc(10px + env(safe-area-inset-bottom, 0px))"
+        class="shrink-0 bg-white/92 dark:bg-[#161922]/94 backdrop-blur-xl border-t border-black/[0.07] dark:border-white/[0.1]"
+        :style="
+          showStickerDrawer
+            ? 'padding-bottom: env(safe-area-inset-bottom, 0px)'
+            : 'padding-bottom: calc(10px + env(safe-area-inset-bottom, 0px))'
+        "
       >
-        <div
-          v-if="replyTo"
-          class="mb-2 px-2.5 py-1.5 rounded-xl bg-black/[0.04] dark:bg-white/[0.07] border-l-2 border-[#007aff] flex items-center justify-between text-xs text-black/60 dark:text-white/65"
-        >
-          <span class="truncate pr-2">
-            回复 {{ replyTo.senderName }}：{{ replyTo.fileName || replyTo.content }}
-          </span>
-          <button type="button" class="shrink-0" @click="replyTo = null">
-            <X class="w-3.5 h-3.5" />
-          </button>
+        <input
+          ref="customStickerInputRef"
+          type="file"
+          accept="image/*"
+          multiple
+          class="hidden"
+          @change="handleCustomStickerPicked"
+        />
+
+        <div class="px-3 pt-2" :class="showStickerDrawer ? 'pb-2' : ''">
+          <div
+            v-if="replyTo"
+            class="mb-2 px-2.5 py-1.5 rounded-xl bg-black/[0.04] dark:bg-white/[0.07] border-l-2 border-[#007aff] flex items-center justify-between text-xs text-black/60 dark:text-white/65"
+          >
+            <span class="truncate pr-2">
+              回复 {{ replyTo.senderName }}：{{ replyTo.stickerLabel || replyTo.fileName || replyTo.content }}
+            </span>
+            <button type="button" class="shrink-0" @click="replyTo = null">
+              <X class="w-3.5 h-3.5" />
+            </button>
+          </div>
+
+          <div class="flex items-end space-x-1.5">
+            <button
+              type="button"
+              aria-label="表情包"
+              class="w-9 h-9 rounded-full flex items-center justify-center shrink-0 active:scale-90 transition-transform"
+              :class="
+                showStickerDrawer
+                  ? 'bg-[#007aff]/15 text-[#007aff]'
+                  : 'bg-black/[0.05] dark:bg-white/10 text-black/70 dark:text-white/80'
+              "
+              @click="toggleStickerDrawer"
+            >
+              <Smile class="w-[19px] h-[19px]" />
+            </button>
+
+            <button
+              type="button"
+              aria-label="发送图片"
+              class="w-9 h-9 rounded-full bg-black/[0.05] dark:bg-white/10 text-black/70 dark:text-white/80 flex items-center justify-center shrink-0 active:scale-90 transition-transform"
+              @click="handlePickFile('image/*')"
+            >
+              <ImageIcon class="w-[18px] h-[18px]" />
+            </button>
+
+            <button
+              type="button"
+              aria-label="发送文件"
+              class="w-9 h-9 rounded-full bg-black/[0.05] dark:bg-white/10 text-black/70 dark:text-white/80 flex items-center justify-center shrink-0 active:scale-90 transition-transform"
+              @click="handlePickFile('*/*')"
+            >
+              <Paperclip class="w-[18px] h-[18px]" />
+            </button>
+
+            <textarea
+              ref="inputRef"
+              v-model="draftText"
+              rows="1"
+              placeholder="发消息、链接或代码…"
+              class="flex-1 min-h-[38px] max-h-[110px] px-3.5 py-2 rounded-2xl bg-black/[0.05] dark:bg-white/[0.09] text-[14px] text-black/90 dark:text-white/95 outline-none resize-none leading-snug"
+              @focus="showStickerDrawer = false"
+            />
+
+            <button
+              type="button"
+              aria-label="发送"
+              :disabled="!draftText.trim()"
+              class="w-9 h-9 rounded-full bg-[#007aff] text-white flex items-center justify-center shrink-0 disabled:opacity-40 active:scale-90 transition-transform"
+              @click="handleSend"
+            >
+              <Send class="w-4 h-4" />
+            </button>
+          </div>
         </div>
 
-        <div class="flex items-end space-x-2">
-          <button
-            type="button"
-            aria-label="发送图片"
-            class="w-9 h-9 rounded-full bg-black/[0.05] dark:bg-white/10 text-black/70 dark:text-white/80 flex items-center justify-center shrink-0 active:scale-90 transition-transform"
-            @click="handlePickFile('image/*')"
-          >
-            <ImageIcon class="w-[18px] h-[18px]" />
-          </button>
+        <!-- 底部展开式表情包面板 -->
+        <div
+          v-if="showStickerDrawer"
+          class="border-t border-black/[0.06] dark:border-white/[0.08] bg-[#f6f7fb] dark:bg-[#10131b]"
+        >
+          <!-- 分类 Tab -->
+          <div class="flex items-center gap-1.5 px-3 py-2 border-b border-black/[0.05] dark:border-white/[0.07]">
+            <button
+              type="button"
+              class="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-xs font-semibold transition-colors"
+              :class="
+                stickerTab === 'stickers'
+                  ? 'bg-white dark:bg-[#222634] text-[#007aff] shadow-2xs'
+                  : 'text-black/55 dark:text-white/55'
+              "
+              @click="stickerTab = 'stickers'"
+            >
+              <Sparkles class="w-3.5 h-3.5" /> 互动贴纸
+            </button>
+            <button
+              type="button"
+              class="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-xs font-semibold transition-colors"
+              :class="
+                stickerTab === 'emoji'
+                  ? 'bg-white dark:bg-[#222634] text-[#007aff] shadow-2xs'
+                  : 'text-black/55 dark:text-white/55'
+              "
+              @click="stickerTab = 'emoji'"
+            >
+              <Smile class="w-3.5 h-3.5" /> Emoji
+            </button>
+            <button
+              type="button"
+              class="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-xs font-semibold transition-colors"
+              :class="
+                stickerTab === 'custom'
+                  ? 'bg-white dark:bg-[#222634] text-[#007aff] shadow-2xs'
+                  : 'text-black/55 dark:text-white/55'
+              "
+              @click="stickerTab = 'custom'"
+            >
+              <Heart class="w-3.5 h-3.5" /> 收藏 ({{ customStickers.length }})
+            </button>
+            <button
+              type="button"
+              aria-label="收起表情"
+              class="ml-auto p-1 text-black/45 dark:text-white/45"
+              @click="showStickerDrawer = false"
+            >
+              <X class="w-4 h-4" />
+            </button>
+          </div>
 
-          <button
-            type="button"
-            aria-label="发送文件"
-            class="w-9 h-9 rounded-full bg-black/[0.05] dark:bg-white/10 text-black/70 dark:text-white/80 flex items-center justify-center shrink-0 active:scale-90 transition-transform"
-            @click="handlePickFile('*/*')"
+          <!-- Tab 1: 互动大表情贴纸 -->
+          <div
+            v-if="stickerTab === 'stickers'"
+            class="h-[236px] overflow-y-auto px-3 py-2.5 grid grid-cols-4 gap-2"
           >
-            <Paperclip class="w-[18px] h-[18px]" />
-          </button>
+            <button
+              v-for="st in BUILTIN_STICKERS"
+              :key="st.id"
+              type="button"
+              class="rounded-2xl py-2.5 px-1 flex flex-col items-center justify-center gap-1 text-white shadow-sm active:scale-92 transition-transform"
+              :style="{ background: st.bg }"
+              @click="handleSendSticker(st)"
+            >
+              <span class="text-[28px] leading-none">{{ st.emoji }}</span>
+              <span class="text-[10.5px] font-bold px-2 py-0.5 rounded-full bg-black/20">
+                {{ st.label }}
+              </span>
+            </button>
+          </div>
 
-          <textarea
-            ref="inputRef"
-            v-model="draftText"
-            rows="1"
-            placeholder="发消息、链接或代码…"
-            class="flex-1 min-h-[38px] max-h-[110px] px-3.5 py-2 rounded-2xl bg-black/[0.05] dark:bg-white/[0.09] text-[14px] text-black/90 dark:text-white/95 outline-none resize-none leading-snug"
-          />
+          <!-- Tab 2: Emoji 表情 -->
+          <div v-else-if="stickerTab === 'emoji'" class="h-[236px] overflow-y-auto px-3 py-2 space-y-2">
+            <div v-if="recentEmojis.length">
+              <div class="text-[10.5px] font-semibold text-black/45 dark:text-white/45 mb-1">最近使用</div>
+              <div class="grid grid-cols-8 gap-1">
+                <button
+                  v-for="em in recentEmojis"
+                  :key="`rec-${em}`"
+                  type="button"
+                  class="h-9 rounded-lg text-[22px] flex items-center justify-center active:bg-black/10 dark:active:bg-white/10"
+                  @click="insertEmoji(em)"
+                >
+                  {{ em }}
+                </button>
+              </div>
+            </div>
 
-          <button
-            type="button"
-            aria-label="发送"
-            :disabled="!draftText.trim()"
-            class="w-9 h-9 rounded-full bg-[#007aff] text-white flex items-center justify-center shrink-0 disabled:opacity-40 active:scale-90 transition-transform"
-            @click="handleSend"
-          >
-            <Send class="w-4 h-4" />
-          </button>
+            <div class="flex items-center gap-1.5 overflow-x-auto pb-0.5">
+              <button
+                v-for="cat in EMOJI_CATEGORIES"
+                :key="cat.id"
+                type="button"
+                class="px-2.5 py-1 rounded-lg text-[11px] font-semibold shrink-0"
+                :class="
+                  activeEmojiCat === cat.id
+                    ? 'bg-[#007aff]/15 text-[#007aff]'
+                    : 'bg-black/[0.04] dark:bg-white/[0.07] text-black/60 dark:text-white/60'
+                "
+                @click="activeEmojiCat = cat.id"
+              >
+                {{ cat.icon }} {{ cat.name }}
+              </button>
+            </div>
+
+            <div class="grid grid-cols-8 gap-1">
+              <button
+                v-for="em in EMOJI_CATEGORIES.find((c) => c.id === activeEmojiCat)?.items || []"
+                :key="em"
+                type="button"
+                class="h-9 rounded-lg text-[22px] flex items-center justify-center active:bg-black/10 dark:active:bg-white/10"
+                @click="insertEmoji(em)"
+              >
+                {{ em }}
+              </button>
+            </div>
+          </div>
+
+          <!-- Tab 3: 自定义收藏表情包（支持相册图片 & GIF） -->
+          <div v-else class="h-[236px] overflow-y-auto px-3 py-2.5">
+            <div class="grid grid-cols-4 gap-2">
+              <button
+                type="button"
+                class="aspect-square rounded-2xl border border-dashed border-black/20 dark:border-white/20 bg-black/[0.03] dark:bg-white/[0.04] flex flex-col items-center justify-center gap-1 text-black/55 dark:text-white/55 active:scale-95"
+                @click="triggerAddCustomSticker"
+              >
+                <Plus class="w-5 h-5" />
+                <span class="text-[10.5px] font-semibold">添加表情</span>
+              </button>
+
+              <div
+                v-for="st in customStickers"
+                :key="st.id"
+                class="relative aspect-square rounded-2xl overflow-hidden bg-white dark:bg-[#1c202c] border border-black/[0.06] dark:border-white/[0.08]"
+              >
+                <img
+                  :src="st.dataUrl"
+                  alt="收藏表情"
+                  class="w-full h-full object-contain"
+                  @click="handleSendCustomSticker(st)"
+                />
+                <button
+                  type="button"
+                  aria-label="删除表情"
+                  class="absolute top-1 right-1 w-4 h-4 rounded-full bg-black/60 text-white flex items-center justify-center"
+                  @click.stop="deleteCustomSticker(st.id)"
+                >
+                  <X class="w-2.5 h-2.5" />
+                </button>
+              </div>
+            </div>
+
+            <div
+              v-if="customStickers.length === 0"
+              class="mt-3 text-[11px] text-black/45 dark:text-white/45 leading-relaxed"
+            >
+              点击「添加表情」从相册导入 PNG / JPG / GIF 动图，也可点击好友发来的表情右下角「存表情」一键收藏。
+            </div>
+          </div>
         </div>
       </div>
     </div>

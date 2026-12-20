@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { nextTick, ref, watch } from 'vue'
+import { nextTick, onMounted, onUnmounted, ref, watch } from 'vue'
 import {
   Check,
   CheckCheck,
@@ -10,21 +10,37 @@ import {
   FileText,
   FolderOpen,
   Globe,
+  Heart,
   Image as ImageIcon,
   Laptop,
   MessageSquare,
   Monitor,
   Paperclip,
+  Plus,
   RotateCcw,
   Send,
   Smartphone,
+  Smile,
+  Sparkles,
   Tablet,
   Trash2,
   X,
 } from 'lucide-vue-next'
 import * as SharelibService from '../../bindings/superlink_desktop/sharelibservice'
 import { extractFirstUrlFromText, useChatStore } from '../stores/chat'
+import { formatHostPort } from '../stores/device'
 import type { ChatMessage, PeerDevice } from '../types/superlink'
+import {
+  BUILTIN_STICKERS,
+  EMOJI_CATEGORIES,
+  encodeImageFileToStickerDataUrl,
+  loadCustomStickers,
+  loadRecentEmojis,
+  recordRecentEmoji,
+  saveCustomStickers,
+  type BuiltinSticker,
+  type CustomSticker,
+} from '../utils/stickers'
 
 const emit = defineEmits<{
   toast: [message: string]
@@ -35,6 +51,123 @@ const draftText = ref('')
 const replyTo = ref<ChatMessage | null>(null)
 const messageListRef = ref<HTMLElement | null>(null)
 const composerInputRef = ref<HTMLTextAreaElement | null>(null)
+
+// 表情包面板状态
+const showStickerPicker = ref(false)
+const stickerTab = ref<'emoji' | 'stickers' | 'custom'>('stickers')
+const activeEmojiCat = ref(EMOJI_CATEGORIES[0]!.id)
+const recentEmojis = ref<string[]>(loadRecentEmojis())
+const customStickers = ref<CustomSticker[]>(loadCustomStickers())
+const customStickerInputRef = ref<HTMLInputElement | null>(null)
+
+function handleVisibilityOrFocus() {
+  if (document.visibilityState === 'visible' && chatStore.activePeerId) {
+    void chatStore.sendReadReceipt(chatStore.activePeerId)
+  }
+}
+
+onMounted(() => {
+  window.addEventListener('focus', handleVisibilityOrFocus)
+  document.addEventListener('visibilitychange', handleVisibilityOrFocus)
+  if (chatStore.activePeerId) {
+    void chatStore.sendReadReceipt(chatStore.activePeerId)
+  }
+})
+
+onUnmounted(() => {
+  window.removeEventListener('focus', handleVisibilityOrFocus)
+  document.removeEventListener('visibilitychange', handleVisibilityOrFocus)
+})
+
+function insertEmoji(emoji: string) {
+  const el = composerInputRef.value
+  if (el) {
+    const start = el.selectionStart ?? draftText.value.length
+    const end = el.selectionEnd ?? draftText.value.length
+    draftText.value = draftText.value.slice(0, start) + emoji + draftText.value.slice(end)
+    nextTick(() => {
+      el.focus()
+      const pos = start + emoji.length
+      el.setSelectionRange(pos, pos)
+    })
+  } else {
+    draftText.value += emoji
+  }
+  recentEmojis.value = recordRecentEmoji(emoji)
+}
+
+async function handleSendSticker(sticker: BuiltinSticker) {
+  const peer = chatStore.activePeer
+  if (!peer) return
+  const quoted = replyTo.value
+  replyTo.value = null
+  showStickerPicker.value = false
+  await chatStore.sendSticker(peer, sticker, quoted)
+  void scrollToBottom(true)
+}
+
+async function handleSendCustomSticker(sticker: CustomSticker) {
+  const peer = chatStore.activePeer
+  if (!peer) return
+  const quoted = replyTo.value
+  replyTo.value = null
+  showStickerPicker.value = false
+  await chatStore.sendCustomSticker(peer, sticker.dataUrl, quoted)
+  void scrollToBottom(true)
+}
+
+function triggerAddCustomSticker() {
+  customStickerInputRef.value?.click()
+}
+
+async function handleCustomStickerPicked(e: Event) {
+  const input = e.target as HTMLInputElement
+  const files = Array.from(input.files || [])
+  input.value = ''
+  if (files.length === 0) return
+
+  let added = 0
+  for (const f of files) {
+    try {
+      const dataUrl = await encodeImageFileToStickerDataUrl(f)
+      if (!dataUrl.startsWith('data:image/')) continue
+      if (customStickers.value.some((s) => s.dataUrl === dataUrl)) continue
+      customStickers.value.unshift({
+        id: `cst_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+        dataUrl,
+        label: f.name,
+        createdAt: Date.now(),
+      })
+      added++
+    } catch {
+      // skip invalid file
+    }
+  }
+  if (added > 0) {
+    saveCustomStickers(customStickers.value)
+    emit('toast', `已收藏 ${added} 个自定义表情包`)
+  }
+}
+
+function saveDataUrlAsSticker(dataUrl?: string) {
+  if (!dataUrl || !dataUrl.startsWith('data:image/')) return
+  if (customStickers.value.some((s) => s.dataUrl === dataUrl)) {
+    emit('toast', '该表情已在你的收藏夹中')
+    return
+  }
+  customStickers.value.unshift({
+    id: `cst_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+    dataUrl,
+    createdAt: Date.now(),
+  })
+  saveCustomStickers(customStickers.value)
+  emit('toast', '已添加到「收藏表情包」')
+}
+
+function deleteCustomSticker(id: string) {
+  customStickers.value = customStickers.value.filter((s) => s.id !== id)
+  saveCustomStickers(customStickers.value)
+}
 
 function peerIcon(peer: PeerDevice) {
   if (peer.deviceType === 'phone') return Smartphone
@@ -197,7 +330,7 @@ async function openUrlOnPeer(text: string) {
   if (!peer || !url) return
   try {
     await SharelibService.QUICSendClipboard({
-      addr: `${peer.ip}:${peer.port}`,
+      addr: formatHostPort(peer.ip, peer.port),
       senderId: 'desktop',
       senderName: 'SuperLink Desktop',
       content: url,
@@ -336,7 +469,47 @@ function clearCurrentChat() {
             :class="msg.direction === 'outgoing' ? 'is-outgoing' : 'is-incoming'"
           >
             <div class="chat-bubble-wrap">
-              <div class="chat-bubble" :class="[msg.direction === 'outgoing' ? 'bubble-out' : 'bubble-in']">
+              <!-- 无边框大表情贴纸 -->
+              <template v-if="msg.type === 'sticker'">
+                <div v-if="msg.replyPreview" class="chat-sticker-quote">
+                  {{ msg.replyPreview }}
+                </div>
+                <div
+                  class="chat-sticker-card"
+                  :style="{ background: msg.stickerBg || 'linear-gradient(135deg, #3b82f6, #6366f1)' }"
+                >
+                  <div class="chat-sticker-emoji">{{ msg.stickerEmoji || '✨' }}</div>
+                  <div class="chat-sticker-label">{{ msg.stickerLabel || '表情' }}</div>
+                </div>
+              </template>
+
+              <!-- 自定义图片/GIF 表情包 -->
+              <template v-else-if="msg.type === 'custom_sticker'">
+                <div v-if="msg.replyPreview" class="chat-sticker-quote">
+                  {{ msg.replyPreview }}
+                </div>
+                <div class="chat-custom-sticker-box">
+                  <img
+                    :src="msg.previewDataUrl || msg.content"
+                    alt="表情包"
+                    class="chat-custom-sticker-img"
+                  />
+                  <button
+                    type="button"
+                    class="chat-sticker-fav-btn"
+                    title="添加到我的表情包"
+                    @click="saveDataUrlAsSticker(msg.previewDataUrl || msg.content)"
+                  >
+                    <Heart :size="11" /> 存为表情
+                  </button>
+                </div>
+              </template>
+
+              <div
+                v-else
+                class="chat-bubble"
+                :class="[msg.direction === 'outgoing' ? 'bubble-out' : 'bubble-in']"
+              >
                 <!-- 引用回复块 -->
                 <div v-if="msg.replyPreview" class="chat-quote">
                   {{ msg.replyPreview }}
@@ -381,6 +554,14 @@ function clearCurrentChat() {
                       >
                         <Copy :size="11" /> Ctrl+V 剪贴板
                       </button>
+                      <button
+                        v-if="msg.type === 'image' && msg.previewDataUrl"
+                        type="button"
+                        class="chat-mini-btn"
+                        @click="saveDataUrlAsSticker(msg.previewDataUrl)"
+                      >
+                        <Heart :size="11" /> 存为表情
+                      </button>
                       <button type="button" class="chat-mini-btn" @click="openFile(msg.savedPath)">
                         <ExternalLink :size="11" /> 打开
                       </button>
@@ -413,8 +594,15 @@ function clearCurrentChat() {
                 <span class="chat-time mono">{{ formatTime(msg.createdAt) }}</span>
                 <template v-if="msg.direction === 'outgoing'">
                   <span v-if="msg.status === 'sending'" class="chat-status-text">发送中…</span>
+                  <span
+                    v-else-if="msg.status === 'read'"
+                    class="chat-status-text is-read"
+                    :title="msg.readAt ? `对方已于 ${formatTime(msg.readAt)} 阅读` : '对方已读'"
+                  >
+                    <CheckCheck :size="12" /> 已读
+                  </span>
                   <span v-else-if="msg.status === 'delivered'" class="chat-status-text is-ok">
-                    <CheckCheck :size="12" /> 已送达
+                    <Check :size="12" /> 已送达
                   </span>
                   <button
                     v-else-if="msg.status === 'failed'"
@@ -435,7 +623,7 @@ function clearCurrentChat() {
                     <CornerUpLeft :size="12" />
                   </button>
                   <button
-                    v-if="msg.type !== 'image' && msg.type !== 'file'"
+                    v-if="msg.type === 'text' || msg.type === 'url' || msg.type === 'code'"
                     type="button"
                     title="复制"
                     @click="copyText(msg.content)"
@@ -449,10 +637,152 @@ function clearCurrentChat() {
         </div>
 
         <!-- 底部输入栏 -->
-        <div class="chat-composer">
+        <div class="chat-composer" style="position: relative;">
+          <input
+            ref="customStickerInputRef"
+            type="file"
+            accept="image/*"
+            multiple
+            style="display: none;"
+            @change="handleCustomStickerPicked"
+          />
+
+          <!-- 表情包浮层面板 -->
+          <div v-if="showStickerPicker" class="chat-sticker-popover">
+            <div class="chat-sticker-tabs">
+              <button
+                type="button"
+                class="chat-sticker-tab"
+                :class="{ active: stickerTab === 'stickers' }"
+                @click="stickerTab = 'stickers'"
+              >
+                <Sparkles :size="13" /> 互动大表情
+              </button>
+              <button
+                type="button"
+                class="chat-sticker-tab"
+                :class="{ active: stickerTab === 'emoji' }"
+                @click="stickerTab = 'emoji'"
+              >
+                <Smile :size="13" /> Emoji
+              </button>
+              <button
+                type="button"
+                class="chat-sticker-tab"
+                :class="{ active: stickerTab === 'custom' }"
+                @click="stickerTab = 'custom'"
+              >
+                <Heart :size="13" /> 收藏 ({{ customStickers.length }})
+              </button>
+              <button
+                type="button"
+                class="chat-sticker-close"
+                @click="showStickerPicker = false"
+              >
+                <X :size="14" />
+              </button>
+            </div>
+
+            <!-- Tab 1: 内置大表情贴纸（点击即发） -->
+            <div v-if="stickerTab === 'stickers'" class="chat-sticker-grid">
+              <button
+                v-for="st in BUILTIN_STICKERS"
+                :key="st.id"
+                type="button"
+                class="chat-sticker-tile"
+                :style="{ background: st.bg }"
+                @click="handleSendSticker(st)"
+              >
+                <span class="chat-sticker-tile-emoji">{{ st.emoji }}</span>
+                <span class="chat-sticker-tile-label">{{ st.label }}</span>
+              </button>
+            </div>
+
+            <!-- Tab 2: 分类 Emoji（插入光标位置） -->
+            <div v-else-if="stickerTab === 'emoji'" class="chat-emoji-panel">
+              <div v-if="recentEmojis.length" class="chat-emoji-section">
+                <div class="chat-emoji-heading">最近使用</div>
+                <div class="chat-emoji-grid">
+                  <button
+                    v-for="em in recentEmojis"
+                    :key="`rec-${em}`"
+                    type="button"
+                    class="chat-emoji-btn"
+                    @click="insertEmoji(em)"
+                  >
+                    {{ em }}
+                  </button>
+                </div>
+              </div>
+
+              <div class="chat-emoji-cats">
+                <button
+                  v-for="cat in EMOJI_CATEGORIES"
+                  :key="cat.id"
+                  type="button"
+                  class="chat-emoji-cat-btn"
+                  :class="{ active: activeEmojiCat === cat.id }"
+                  @click="activeEmojiCat = cat.id"
+                >
+                  {{ cat.icon }} {{ cat.name }}
+                </button>
+              </div>
+
+              <div class="chat-emoji-grid">
+                <button
+                  v-for="em in EMOJI_CATEGORIES.find((c) => c.id === activeEmojiCat)?.items || []"
+                  :key="em"
+                  type="button"
+                  class="chat-emoji-btn"
+                  @click="insertEmoji(em)"
+                >
+                  {{ em }}
+                </button>
+              </div>
+            </div>
+
+            <!-- Tab 3: 自定义收藏表情包（支持静态图 & GIF） -->
+            <div v-else class="chat-custom-panel">
+              <div class="chat-custom-grid">
+                <button
+                  type="button"
+                  class="chat-custom-add-tile"
+                  @click="triggerAddCustomSticker"
+                >
+                  <Plus :size="20" />
+                  <span>导入图片/GIF</span>
+                </button>
+
+                <div
+                  v-for="st in customStickers"
+                  :key="st.id"
+                  class="chat-custom-tile"
+                >
+                  <img
+                    :src="st.dataUrl"
+                    alt="自定义表情"
+                    class="chat-custom-tile-img"
+                    @click="handleSendCustomSticker(st)"
+                  />
+                  <button
+                    type="button"
+                    class="chat-custom-tile-del"
+                    title="删除表情"
+                    @click.stop="deleteCustomSticker(st.id)"
+                  >
+                    <X :size="11" />
+                  </button>
+                </div>
+              </div>
+              <div v-if="customStickers.length === 0" class="chat-custom-hint">
+                支持导入本地 PNG / JPG / WebP / GIF 动图，也可在聊天中点击别人发来的表情「存为表情」一键收藏。
+              </div>
+            </div>
+          </div>
+
           <div v-if="replyTo" class="chat-reply-bar">
             <span class="chat-reply-text">
-              回复 {{ replyTo.senderName }}：{{ replyTo.fileName || replyTo.content }}
+              回复 {{ replyTo.senderName }}：{{ replyTo.stickerLabel || replyTo.fileName || replyTo.content }}
             </span>
             <button type="button" class="chat-reply-close" @click="replyTo = null">
               <X :size="13" />
@@ -460,6 +790,15 @@ function clearCurrentChat() {
           </div>
 
           <div class="chat-composer-toolbar">
+            <button
+              type="button"
+              class="chat-tool-btn"
+              :class="{ 'is-active': showStickerPicker }"
+              @click="showStickerPicker = !showStickerPicker"
+            >
+              <Smile :size="15" />
+              <span>表情包</span>
+            </button>
             <button type="button" class="chat-tool-btn" @click="handlePickFiles('media')">
               <ImageIcon :size="15" />
               <span>图片/视频</span>

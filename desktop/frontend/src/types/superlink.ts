@@ -80,9 +80,16 @@ export interface DesktopTransferTask {
   createdAt: number
 }
 
-export type ChatMessageType = 'text' | 'url' | 'code' | 'image' | 'file'
+export type ChatMessageType =
+  | 'text'
+  | 'url'
+  | 'code'
+  | 'image'
+  | 'file'
+  | 'sticker'
+  | 'custom_sticker'
 
-export type ChatDeliveryStatus = 'sending' | 'delivered' | 'failed'
+export type ChatDeliveryStatus = 'sending' | 'delivered' | 'read' | 'failed'
 
 export interface ChatMessage {
   id: string
@@ -93,9 +100,14 @@ export interface ChatMessage {
   content: string
   createdAt: number
   status: ChatDeliveryStatus
+  readAt?: number
+  readReceiptSent?: boolean
   errorMessage?: string
   replyToId?: string
   replyPreview?: string
+  stickerEmoji?: string
+  stickerLabel?: string
+  stickerBg?: string
   fileName?: string
   fileSize?: number
   mimeType?: string
