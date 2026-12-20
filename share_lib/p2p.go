@@ -549,6 +549,15 @@ func (n *QUICNode) connectOrPunchP2P(remoteToken string, timeoutMs int, activePu
 		n.mu.Unlock()
 	}()
 
+	// Enable transparent SLQ1 UDP masking for remote P2P candidates (non-LAN) so Chinese
+	// 4G/5G/PPPoE ISP QUIC DPI & QoS policies never drop our QUIC Initial handshakes.
+	demux.ResetQUICStats()
+	for _, c := range cands {
+		if c.Type != "lan" {
+			demux.EnableMaskFor(c.Addr)
+		}
+	}
+
 	pingFrame := demux.buildPingFrame()
 
 	// Build punch targets: ALWAYS punch ipv6, upnp, stun (opens router IPv6 SPI firewall,
@@ -646,6 +655,7 @@ func (n *QUICNode) connectOrPunchP2P(remoteToken string, timeoutMs int, activePu
 		lastErr          error
 		errMu            sync.Mutex
 		punchPktsRecv    int
+		lastPunchAddr    string
 		punchStatsMu     sync.Mutex
 		triedCnt         = len(cands)
 		peerIsTieWinner  = localFP > remoteFP // Deterministic stagger avoids dual QUIC Initial collision
@@ -694,11 +704,15 @@ func (n *QUICNode) connectOrPunchP2P(remoteToken string, timeoutMs int, activePu
 				if ev.peerFP16 != "" && ev.peerFP16 != remoteFP16 {
 					continue
 				}
+				addrStr := ev.from.String()
 				punchStatsMu.Lock()
 				punchPktsRecv++
+				lastPunchAddr = addrStr
 				punchStatsMu.Unlock()
 
-				addrStr := ev.from.String()
+				// Enable SLQ1 masking on the live pinhole address before dialing it.
+				demux.EnableMaskFor(addrStr)
+
 				if lastTry, seen := triedDynamic[addrStr]; seen && time.Since(lastTry) < 2200*time.Millisecond {
 					continue
 				}
@@ -876,15 +890,17 @@ func (n *QUICNode) connectOrPunchP2P(remoteToken string, timeoutMs int, activePu
 
 		punchStatsMu.Lock()
 		gotPunch := punchPktsRecv
+		punchFrom := lastPunchAddr
 		punchStatsMu.Unlock()
+		quicPkts, slq1Pkts := demux.QUICStats()
 
 		if strings.Contains(errMsg, "fingerprint mismatch") {
 			return "", fmt.Errorf("P2P connect failed (%d candidates tried): %s", triedCnt, errMsg)
 		}
 
-		diag := fmt.Sprintf("对方NAT=%s, 收到打洞包=%d", ticket.NATType, gotPunch)
+		diag := fmt.Sprintf("对方NAT=%s, 洞口=%s, 打洞包=%d, QUIC包=%d(SLQ1=%d)", ticket.NATType, punchFrom, gotPunch, quicPkts, slq1Pkts)
 		if gotPunch == 0 {
-			diag += "（请确认双方已互发最新SL1口令并在25秒内同时点打洞；若开启了梯子/代理TUN或双方均为对称NAT，请关闭代理UDP转发或开启IPv6）"
+			diag += "（请确认双方已互发最新口令并在25秒内同时点打洞；若开启了梯子/代理TUN或双方均为对称NAT，请关闭代理UDP转发或开启IPv6）"
 		}
 		return "", fmt.Errorf("P2P 打洞超时 [%s]: %s", diag, errMsg)
 	}

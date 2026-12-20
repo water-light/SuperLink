@@ -7,18 +7,24 @@ import (
 	"net"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 )
 
 const (
 	// RFC 5389 STUN magic cookie at bytes [4:8].
 	stunMagicCookie uint32 = 0x2112A442
+
+	// Light header-mask key so P2P QUIC packets aren't dropped by carrier QUIC DPI/QoS.
+	slq1MaskKey   byte = 0x5A
+	slq1MaskBytes int  = 48
 )
 
 var (
 	slp2Magic     = []byte("SLP2")
 	slp2PingFrame = []byte("SLP2PING")
 	slp2PongFrame = []byte("SLP2PONG")
+	slq1Magic     = []byte("SLQ1")
 )
 
 type stunPacket struct {
@@ -35,9 +41,12 @@ type punchEvent struct {
 // p2pPacketConn wraps a *net.UDPConn as a net.PacketConn shared between quic-go,
 // the RFC 5389 STUN client, and the SLP2 UDP hole-punching engine.
 //
-// Importantly, it intentionally does NOT implement SyscallConn or ReadMsgUDP so
-// quic-go reads all packets through ReadFrom, guaranteeing clean packet demuxing
-// on Windows, macOS, Linux, Android, and iOS.
+// It intentionally does NOT implement SyscallConn or ReadMsgUDP so quic-go reads
+// all packets through ReadFrom, enabling:
+//   - STUN response demuxing on the exact QUIC port
+//   - SLP2PING / SLP2PONG NAT hole-punching
+//   - Transparent SLQ1 UDP header masking for P2P peers (bypasses ISP QUIC DPI/QoS)
+//   - Cross-OS IPv4-mapped IPv6 ([::ffff:x.x.x.x]) address normalization
 type p2pPacketConn struct {
 	udp       *net.UDPConn
 	localFP16 string
@@ -46,6 +55,10 @@ type p2pPacketConn struct {
 	stunWaiters map[[12]byte]chan stunPacket
 	punchCh     chan punchEvent
 	lastPunch   map[string]time.Time
+	maskedPeers map[string]struct{}
+
+	quicRecvCount atomic.Int64
+	slq1RecvCount atomic.Int64
 }
 
 func newP2PPacketConn(udp *net.UDPConn, localCertFP string) *p2pPacketConn {
@@ -59,6 +72,7 @@ func newP2PPacketConn(udp *net.UDPConn, localCertFP string) *p2pPacketConn {
 		stunWaiters: make(map[[12]byte]chan stunPacket),
 		punchCh:     make(chan punchEvent, 128),
 		lastPunch:   make(map[string]time.Time),
+		maskedPeers: make(map[string]struct{}),
 	}
 }
 
@@ -70,6 +84,45 @@ func normalizeUDPAddr(u *net.UDPAddr) *net.UDPAddr {
 		return &net.UDPAddr{IP: v4, Port: u.Port}
 	}
 	return &net.UDPAddr{IP: append(net.IP(nil), u.IP...), Port: u.Port, Zone: u.Zone}
+}
+
+func normalizeNetAddr(addr net.Addr) net.Addr {
+	if u, ok := addr.(*net.UDPAddr); ok && u != nil {
+		return normalizeUDPAddr(u)
+	}
+	return addr
+}
+
+func (c *p2pPacketConn) EnableMaskFor(addr string) {
+	u, err := net.ResolveUDPAddr("udp", addr)
+	if err != nil {
+		return
+	}
+	key := normalizeUDPAddr(u).String()
+	c.mu.Lock()
+	c.maskedPeers[key] = struct{}{}
+	c.mu.Unlock()
+}
+
+func (c *p2pPacketConn) isMaskedPeer(addr net.Addr) bool {
+	u, ok := addr.(*net.UDPAddr)
+	if !ok || u == nil {
+		return false
+	}
+	key := normalizeUDPAddr(u).String()
+	c.mu.Lock()
+	_, exists := c.maskedPeers[key]
+	c.mu.Unlock()
+	return exists
+}
+
+func (c *p2pPacketConn) ResetQUICStats() {
+	c.quicRecvCount.Store(0)
+	c.slq1RecvCount.Store(0)
+}
+
+func (c *p2pPacketConn) QUICStats() (quicPkts int64, slq1Pkts int64) {
+	return c.quicRecvCount.Load(), c.slq1RecvCount.Load()
 }
 
 func (c *p2pPacketConn) buildPingFrame() []byte {
@@ -127,8 +180,9 @@ func (c *p2pPacketConn) SendRawUDP(addr *net.UDPAddr, data []byte) error {
 	return err
 }
 
-// ReadFrom implements net.PacketConn. It intercepts STUN and SLP2 packets in-band
-// and forwards everything else (QUIC packets) directly to quic-go.
+// ReadFrom implements net.PacketConn. It intercepts STUN and SLP2 packets in-band,
+// transparently unmasks SLQ1 P2P packets, normalizes dual-stack IPv4 addresses,
+// and forwards QUIC packets directly to quic-go.
 func (c *p2pPacketConn) ReadFrom(p []byte) (int, net.Addr, error) {
 	for {
 		n, addr, err := c.udp.ReadFrom(p)
@@ -149,11 +203,56 @@ func (c *p2pPacketConn) ReadFrom(p []byte) (int, net.Addr, error) {
 			continue
 		}
 
-		return n, addr, nil
+		normAddr := normalizeNetAddr(addr)
+
+		if n > 4 && bytes.Equal(p[:4], slq1Magic) {
+			// Auto-enable SLQ1 masking for replies back to this P2P peer.
+			if u, ok := normAddr.(*net.UDPAddr); ok && u != nil {
+				key := u.String()
+				c.mu.Lock()
+				c.maskedPeers[key] = struct{}{}
+				c.mu.Unlock()
+			}
+			payloadLen := n - 4
+			copy(p[:payloadLen], p[4:n])
+			maskLimit := slq1MaskBytes
+			if payloadLen < maskLimit {
+				maskLimit = payloadLen
+			}
+			for i := 0; i < maskLimit; i++ {
+				p[i] ^= slq1MaskKey ^ byte(i)
+			}
+			c.slq1RecvCount.Add(1)
+			c.quicRecvCount.Add(1)
+			return payloadLen, normAddr, nil
+		}
+
+		c.quicRecvCount.Add(1)
+		return n, normAddr, nil
 	}
 }
 
 func (c *p2pPacketConn) WriteTo(p []byte, addr net.Addr) (int, error) {
+	if len(p) > 0 && len(p) <= 1400 && c.isMaskedPeer(addr) {
+		buf := make([]byte, len(p)+4)
+		copy(buf[0:4], slq1Magic)
+		copy(buf[4:], p)
+		maskLimit := slq1MaskBytes
+		if len(p) < maskLimit {
+			maskLimit = len(p)
+		}
+		for i := 0; i < maskLimit; i++ {
+			buf[4+i] ^= slq1MaskKey ^ byte(i)
+		}
+		nw, err := c.udp.WriteTo(buf, addr)
+		if err != nil {
+			return 0, err
+		}
+		if nw >= 4 {
+			return nw - 4, nil
+		}
+		return 0, nil
+	}
 	return c.udp.WriteTo(p, addr)
 }
 

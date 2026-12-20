@@ -242,13 +242,14 @@ func highPerfQUICConfig() *quic.Config {
 		HandshakeIdleTimeout:           5 * time.Second,
 		MaxIdleTimeout:                 30 * time.Second,
 		KeepAlivePeriod:                10 * time.Second,
+		InitialPacketSize:              1200,
+		DisablePathMTUDiscovery:        true, // Ensures <=1204B on-wire packets fit 5G/PPPoE/IPv6 1280 MTU & SLQ1 framing
 		InitialStreamReceiveWindow:     8 * 1024 * 1024,
 		MaxStreamReceiveWindow:         32 * 1024 * 1024,
 		InitialConnectionReceiveWindow: 16 * 1024 * 1024,
 		MaxConnectionReceiveWindow:     64 * 1024 * 1024,
 		MaxIncomingStreams:             256,
 		MaxIncomingUniStreams:          64,
-		DisablePathMTUDiscovery:        false,
 	}
 }
 
