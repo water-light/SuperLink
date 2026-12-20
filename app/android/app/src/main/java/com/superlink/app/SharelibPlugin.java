@@ -11,6 +11,8 @@ import android.content.Context;
 import android.content.Intent;
 import android.content.pm.PackageManager;
 import android.database.Cursor;
+import android.media.AudioAttributes;
+import android.media.AudioFocusRequest;
 import android.media.AudioManager;
 import android.media.Ringtone;
 import android.media.RingtoneManager;
@@ -114,6 +116,13 @@ public class SharelibPlugin extends Plugin {
 
     @Nullable
     private ClipboardManager.OnPrimaryClipChangedListener primaryClipListener;
+
+    @Nullable
+    private Object callAudioFocusRequest;
+
+    private final AudioManager.OnAudioFocusChangeListener callAudioFocusListener = focusChange -> {
+        // Keep WebRTC voice session active without forcibly tearing down AudioManager state
+    };
 
     @PluginMethod
     public void getVersion(PluginCall call) {
@@ -680,33 +689,63 @@ public class SharelibPlugin extends Plugin {
     public void setCallAudioRoute(PluginCall call) {
         final boolean active = call.getBoolean("active", false);
         final boolean speaker = call.getBoolean("speaker", false);
+        // Keep window flag & hardware volume stream binding on UI thread; run blocking
+        // AudioManager Binder calls off the main thread so MIUI does not stall AudioRecord.
         mainHandler.post(() -> {
             try {
+                Activity act = getActivity();
+                if (act != null) {
+                    act.setVolumeControlStream(
+                        active ? AudioManager.STREAM_VOICE_CALL : AudioManager.USE_DEFAULT_STREAM_TYPE
+                    );
+                    if (act.getWindow() != null) {
+                        if (active) {
+                            act.getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+                        } else {
+                            act.getWindow().clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+                        }
+                    }
+                }
+            } catch (Throwable ignored) {
+                // ignore window flag error
+            }
+        });
+        executor.execute(() -> {
+            try {
+                int mode = AudioManager.MODE_NORMAL;
+                boolean actualSpeaker = false;
+                int voiceVol = -1;
+                int voiceMax = -1;
                 Context ctx = getContext();
                 if (ctx != null) {
                     AudioManager am = (AudioManager) ctx.getSystemService(Context.AUDIO_SERVICE);
                     if (am != null) {
                         if (active) {
-                            am.setMode(AudioManager.MODE_IN_COMMUNICATION);
+                            requestCallAudioFocus(am);
+                            if (am.getMode() != AudioManager.MODE_IN_COMMUNICATION) {
+                                am.setMode(AudioManager.MODE_IN_COMMUNICATION);
+                            }
                             am.setSpeakerphoneOn(speaker);
+                            voiceVol = am.getStreamVolume(AudioManager.STREAM_VOICE_CALL);
+                            voiceMax = am.getStreamMaxVolume(AudioManager.STREAM_VOICE_CALL);
                         } else {
                             am.setSpeakerphoneOn(false);
-                            am.setMode(AudioManager.MODE_NORMAL);
+                            if (am.getMode() != AudioManager.MODE_NORMAL) {
+                                am.setMode(AudioManager.MODE_NORMAL);
+                            }
+                            abandonCallAudioFocus(am);
                         }
-                    }
-                }
-                Activity act = getActivity();
-                if (act != null && act.getWindow() != null) {
-                    if (active) {
-                        act.getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
-                    } else {
-                        act.getWindow().clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+                        mode = am.getMode();
+                        actualSpeaker = am.isSpeakerphoneOn();
                     }
                 }
                 JSObject ret = new JSObject();
                 ret.put("ok", true);
                 ret.put("active", active);
-                ret.put("speaker", speaker);
+                ret.put("speaker", actualSpeaker);
+                ret.put("mode", mode);
+                ret.put("voiceVol", voiceVol);
+                ret.put("voiceMax", voiceMax);
                 call.resolve(ret);
             } catch (Throwable t) {
                 JSObject ret = new JSObject();
@@ -715,6 +754,50 @@ public class SharelibPlugin extends Plugin {
                 call.resolve(ret);
             }
         });
+    }
+
+    @SuppressWarnings("deprecation")
+    private void requestCallAudioFocus(@NonNull AudioManager am) {
+        try {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                if (callAudioFocusRequest == null) {
+                    AudioAttributes attrs = new AudioAttributes.Builder()
+                        .setUsage(AudioAttributes.USAGE_VOICE_COMMUNICATION)
+                        .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH)
+                        .build();
+                    AudioFocusRequest req = new AudioFocusRequest.Builder(AudioManager.AUDIOFOCUS_GAIN_TRANSIENT)
+                        .setAudioAttributes(attrs)
+                        .setOnAudioFocusChangeListener(callAudioFocusListener)
+                        .build();
+                    callAudioFocusRequest = req;
+                }
+                am.requestAudioFocus((AudioFocusRequest) callAudioFocusRequest);
+            } else {
+                am.requestAudioFocus(
+                    callAudioFocusListener,
+                    AudioManager.STREAM_VOICE_CALL,
+                    AudioManager.AUDIOFOCUS_GAIN_TRANSIENT
+                );
+            }
+        } catch (Throwable ignored) {
+            // ignore focus failure
+        }
+    }
+
+    @SuppressWarnings("deprecation")
+    private void abandonCallAudioFocus(@NonNull AudioManager am) {
+        try {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                if (callAudioFocusRequest instanceof AudioFocusRequest) {
+                    am.abandonAudioFocusRequest((AudioFocusRequest) callAudioFocusRequest);
+                }
+                callAudioFocusRequest = null;
+            } else {
+                am.abandonAudioFocus(callAudioFocusListener);
+            }
+        } catch (Throwable ignored) {
+            // ignore focus failure
+        }
     }
 
     @PluginMethod

@@ -9,10 +9,12 @@ import {
   Phone,
   PhoneOff,
   ShieldCheck,
+  SlidersHorizontal,
   Smartphone,
   Tablet,
   Video,
   VideoOff,
+  Volume2,
   Wifi,
 } from 'lucide-vue-next'
 import { useCallStore } from '../stores/call'
@@ -22,8 +24,8 @@ const callStore = useCallStore()
 
 const remoteVideoRef = ref<HTMLVideoElement | null>(null)
 const localVideoRef = ref<HTMLVideoElement | null>(null)
-const remoteAudioRef = ref<HTMLAudioElement | null>(null)
 const showQualityPanel = ref(false)
+const remoteVideoHasFrame = ref(false)
 
 const qualityOptions: Array<{ value: QualityMode; label: string }> = [
   { value: 'auto', label: '智能自适应' },
@@ -37,7 +39,9 @@ const isFullOverlay = computed(() => isVisible.value && !callStore.minimized)
 const isVideoCall = computed(() => callStore.mediaType === 'video')
 const hasRemoteVideo = computed(() => {
   if (!isVideoCall.value || callStore.remoteVideoMuted || !callStore.remoteStream) return false
-  return callStore.remoteStream.getVideoTracks().some((t) => t.readyState === 'live')
+  const tracks = callStore.remoteStream.getVideoTracks()
+  if (tracks.length === 0) return false
+  return tracks.some((t) => t.readyState === 'live' && (!t.muted || remoteVideoHasFrame.value))
 })
 const hasLocalVideo = computed(() => {
   if (!isVideoCall.value || callStore.videoMuted || !callStore.localStream) return false
@@ -87,42 +91,100 @@ watch(
   (p) => {
     if (p === 'idle' || p === 'ended') {
       showQualityPanel.value = false
+      remoteVideoHasFrame.value = false
+    } else if (p === 'connected' || p === 'outgoing' || p === 'connecting') {
+      void callStore.refreshMediaDevices()
     }
   },
 )
+
+type SinkCapableMediaElement = HTMLVideoElement & {
+  setSinkId?: (sinkId: string) => Promise<void>
+}
+
+async function applySpeakerSink() {
+  const el = remoteVideoRef.value as SinkCapableMediaElement | null
+  if (!el || typeof el.setSinkId !== 'function') return
+  const targetId = callStore.selectedSpeakerId
+  if (!targetId) return
+  try {
+    await el.setSinkId(targetId)
+  } catch {
+    // Ignore unsupported or stale sinkId
+  }
+}
+
+function handleRemoteVideoMeta() {
+  const el = remoteVideoRef.value
+  if (!el) return
+  el.muted = false
+  el.volume = 1
+  if (el.videoWidth > 0 && el.videoHeight > 0) {
+    remoteVideoHasFrame.value = true
+  }
+  void applySpeakerSink()
+  void el.play().catch(() => {})
+}
+
+function handleLocalVideoMeta() {
+  const el = localVideoRef.value
+  if (!el) return
+  el.muted = true
+  void el.play().catch(() => {})
+}
 
 async function bindStreams() {
   await nextTick()
   const remote = callStore.remoteStream
   const local = callStore.localStream
 
-  if (remoteAudioRef.value) {
-    remoteAudioRef.value.muted = false
-    remoteAudioRef.value.volume = 1
-    if (remoteAudioRef.value.srcObject !== remote) {
-      remoteAudioRef.value.srcObject = remote
-    }
-    if (remote && remote.getAudioTracks().length > 0) {
-      void remoteAudioRef.value.play().catch(() => {})
-    }
-  }
-
   if (remoteVideoRef.value) {
+    remoteVideoRef.value.muted = false
+    remoteVideoRef.value.volume = 1
     if (remoteVideoRef.value.srcObject !== remote) {
       remoteVideoRef.value.srcObject = remote
+      if (!remote) {
+        remoteVideoHasFrame.value = false
+      }
     }
+    await applySpeakerSink()
     if (remote) {
+      if (remoteVideoRef.value.videoWidth > 0) {
+        remoteVideoHasFrame.value = true
+      }
       void remoteVideoRef.value.play().catch(() => {})
     }
   }
 
   if (localVideoRef.value) {
+    localVideoRef.value.muted = true
     if (localVideoRef.value.srcObject !== local) {
       localVideoRef.value.srcObject = local
     }
     if (local) {
       void localVideoRef.value.play().catch(() => {})
     }
+  }
+}
+
+watch(
+  () => callStore.selectedSpeakerId,
+  () => {
+    void applySpeakerSink()
+  },
+)
+
+function onMicChange(ev: Event) {
+  const target = ev.target as HTMLSelectElement | null
+  if (target) {
+    void callStore.switchMicrophone(target.value)
+  }
+}
+
+function onSpeakerChange(ev: Event) {
+  const target = ev.target as HTMLSelectElement | null
+  if (target) {
+    callStore.setSpeakerDevice(target.value)
   }
 }
 
@@ -144,14 +206,6 @@ watch(
 </script>
 
 <template>
-  <!-- 常驻音频输出，避免 display:none 被浏览器节流 -->
-  <audio
-    ref="remoteAudioRef"
-    autoplay
-    playsinline
-    style="position: fixed; top: 0; left: 0; width: 1px; height: 1px; opacity: 0.001; pointer-events: none;"
-  />
-
   <!-- 最小化悬浮胶囊 -->
   <button
     v-if="isVisible && callStore.minimized"
@@ -166,17 +220,23 @@ watch(
     </span>
   </button>
 
-  <!-- 桌面端居中高清音视频通话浮层 -->
-  <div v-if="isFullOverlay" class="call-backdrop">
+  <!-- 桌面端居中高清音视频通话浮层（最小化时保留 DOM 挂载以维持单一非静音媒体播放与扬声器路由） -->
+  <div
+    v-if="isVisible"
+    class="call-backdrop"
+    :class="{ 'is-minimized-hidden': !isFullOverlay }"
+    @click="bindStreams"
+  >
     <div class="call-stage" :class="{ 'is-video': isVideoCall }">
-      <!-- 远端视频画布 -->
+      <!-- 单一非静音远端音视频画布（纯语音或无画面时缩为 2px 常驻播放音频，杜绝双元素冲突） -->
       <video
-        v-if="hasRemoteVideo"
         ref="remoteVideoRef"
         autoplay
         playsinline
-        muted
-        class="call-remote-video"
+        :class="hasRemoteVideo ? 'call-remote-video' : 'call-remote-audio-only'"
+        @loadedmetadata="handleRemoteVideoMeta"
+        @loadeddata="handleRemoteVideoMeta"
+        @resize="handleRemoteVideoMeta"
       />
       <div v-if="hasRemoteVideo" class="call-video-scrim" />
 
@@ -196,8 +256,15 @@ watch(
         <button
           type="button"
           class="call-quality-pill"
-          title="点击查看网络指标与切换自适应画质"
-          @click="callStore.phase === 'connected' && (showQualityPanel = !showQualityPanel)"
+          title="点击查看网络指标与切换音视频设备/画质"
+          @click.stop="
+            () => {
+              if (callStore.phase !== 'ended') {
+                showQualityPanel = !showQualityPanel
+                if (showQualityPanel) void callStore.refreshMediaDevices()
+              }
+            }
+          "
         >
           <ShieldCheck v-if="callStore.phase !== 'connected'" :size="14" style="color: #34d399" />
           <span
@@ -210,18 +277,98 @@ watch(
           </span>
         </button>
 
-        <div style="width: 36px" />
+        <button
+          v-if="callStore.phase !== 'incoming' && callStore.phase !== 'ended'"
+          type="button"
+          class="call-icon-btn"
+          :class="{ 'is-active': showQualityPanel }"
+          title="音视频设备与画质设置"
+          @click.stop="
+            () => {
+              showQualityPanel = !showQualityPanel
+              if (showQualityPanel) void callStore.refreshMediaDevices()
+            }
+          "
+        >
+          <SlidersHorizontal :size="16" />
+        </button>
+        <div v-else style="width: 36px" />
       </div>
 
-      <!-- 实时网络指标与自适应画质浮窗 -->
-      <div v-if="showQualityPanel && callStore.phase === 'connected'" class="call-quality-panel">
+      <!-- 实时网络指标、音量电平与麦克风/扬声器选择浮窗 -->
+      <div v-if="showQualityPanel && callStore.phase !== 'ended'" class="call-quality-panel" @click.stop>
         <div class="call-qp-head">
           <span style="display: inline-flex; align-items: center; gap: 6px; font-weight: 600;">
-            <Wifi :size="14" style="color: #34d399" /> 实时音画质自适应
+            <Wifi :size="14" style="color: #34d399" /> 音频设备与实时音画质
           </span>
           <span class="mono" style="opacity: 0.7; font-size: 11px;">{{ codecSummary }}</span>
         </div>
-        <div class="call-qp-metrics">
+
+        <div class="call-qp-devices">
+          <label class="call-qp-dev-row">
+            <span class="call-qp-dev-label"><Mic :size="12" /> 麦克风</span>
+            <select
+              class="call-qp-select"
+              :value="callStore.selectedMicId"
+              @change="onMicChange"
+            >
+              <option v-if="callStore.audioInputDevices.length === 0" value="">系统默认麦克风</option>
+              <option
+                v-for="d in callStore.audioInputDevices"
+                :key="d.deviceId"
+                :value="d.deviceId"
+              >
+                {{ d.label }}
+              </option>
+            </select>
+          </label>
+          <label class="call-qp-dev-row">
+            <span class="call-qp-dev-label"><Volume2 :size="12" /> 扬声器</span>
+            <select
+              class="call-qp-select"
+              :value="callStore.selectedSpeakerId"
+              @change="onSpeakerChange"
+            >
+              <option v-if="callStore.audioOutputDevices.length === 0" value="">系统默认扬声器</option>
+              <option
+                v-for="d in callStore.audioOutputDevices"
+                :key="d.deviceId"
+                :value="d.deviceId"
+              >
+                {{ d.label }}
+              </option>
+            </select>
+          </label>
+        </div>
+
+        <div v-if="callStore.phase === 'connected'" class="call-qp-meters">
+          <div class="call-qp-meter-box">
+            <div class="call-qp-meter-head">
+              <span>本机收音</span>
+              <span class="mono">{{ callStore.stats.localAudioLevel }}%</span>
+            </div>
+            <div class="call-qp-bar-track">
+              <div
+                class="call-qp-bar-fill is-local"
+                :style="{ width: `${Math.max(4, callStore.stats.localAudioLevel)}%` }"
+              />
+            </div>
+          </div>
+          <div class="call-qp-meter-box">
+            <div class="call-qp-meter-head">
+              <span>对端声音</span>
+              <span class="mono">{{ callStore.stats.remoteAudioLevel }}%</span>
+            </div>
+            <div class="call-qp-bar-track">
+              <div
+                class="call-qp-bar-fill is-remote"
+                :style="{ width: `${Math.max(4, callStore.stats.remoteAudioLevel)}%` }"
+              />
+            </div>
+          </div>
+        </div>
+
+        <div v-if="callStore.phase === 'connected'" class="call-qp-metrics">
           <div class="call-qp-cell">
             <div class="call-qp-label">延迟 RTT</div>
             <div class="call-qp-val mono">
@@ -255,7 +402,15 @@ watch(
 
       <!-- 本地小窗画面 -->
       <div v-if="hasLocalVideo" class="call-local-pip">
-        <video ref="localVideoRef" autoplay playsinline muted class="call-local-video" />
+        <video
+          ref="localVideoRef"
+          autoplay
+          playsinline
+          muted
+          class="call-local-video"
+          @loadedmetadata="handleLocalVideoMeta"
+          @loadeddata="handleLocalVideoMeta"
+        />
       </div>
 
       <!-- 中央状态展示 -->
@@ -273,6 +428,23 @@ watch(
           <div class="call-peer-name">{{ callStore.activePeer?.name || '对端设备' }}</div>
           <div class="call-status-line mono">
             {{ callStore.phase === 'connected' ? callStore.formattedDuration : callStore.statusText }}
+          </div>
+          <div v-if="callStore.phase === 'connected'" class="call-live-audio-pill">
+            <span class="call-audio-chip">
+              <span
+                class="call-audio-dot"
+                :class="{ 'is-hot-local': callStore.stats.localAudioLevel > 2 }"
+              />
+              本麦 {{ callStore.stats.localAudioLevel > 2 ? '有声' : '待机' }}
+            </span>
+            <span style="opacity: 0.3">|</span>
+            <span class="call-audio-chip">
+              <span
+                class="call-audio-dot"
+                :class="{ 'is-hot-remote': callStore.stats.remoteAudioLevel > 2 }"
+              />
+              对端 {{ callStore.stats.remoteAudioLevel > 2 ? '有声' : '安静' }}
+            </span>
           </div>
           <div v-if="callStore.remoteAudioMuted && callStore.phase === 'connected'" class="call-mute-tag">
             <MicOff :size="13" /> 对方已静音
@@ -346,6 +518,21 @@ watch(
 
             <button
               type="button"
+              class="call-ctrl-btn"
+              :class="{ 'is-active': showQualityPanel }"
+              title="切换扬声器与麦克风"
+              @click.stop="
+                () => {
+                  showQualityPanel = !showQualityPanel
+                  if (showQualityPanel) void callStore.refreshMediaDevices()
+                }
+              "
+            >
+              <Volume2 :size="20" />
+            </button>
+
+            <button
+              type="button"
               class="call-round-btn is-danger"
               title="挂断"
               @click="callStore.hangup()"
@@ -411,6 +598,19 @@ watch(
   padding: 24px;
 }
 
+.call-backdrop.is-minimized-hidden {
+  inset: auto;
+  top: 0;
+  left: 0;
+  width: 2px;
+  height: 2px;
+  padding: 0;
+  opacity: 0.001;
+  overflow: hidden;
+  pointer-events: none;
+  z-index: -1;
+}
+
 .call-stage {
   position: relative;
   width: 440px;
@@ -439,6 +639,18 @@ watch(
   width: 100%;
   height: 100%;
   object-fit: cover;
+  background: #000;
+  z-index: 0;
+}
+
+.call-remote-audio-only {
+  position: absolute;
+  top: 0;
+  left: 0;
+  width: 2px;
+  height: 2px;
+  opacity: 0.001;
+  pointer-events: none;
   z-index: 0;
 }
 
@@ -482,6 +694,11 @@ watch(
   background: rgba(255, 255, 255, 0.24);
 }
 
+.call-icon-btn.is-active {
+  background: #ffffff;
+  color: #0f172a;
+}
+
 .call-quality-pill {
   display: inline-flex;
   align-items: center;
@@ -519,6 +736,122 @@ watch(
   align-items: center;
   justify-content: space-between;
   margin-bottom: 10px;
+}
+
+.call-qp-devices {
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+  margin-bottom: 10px;
+}
+
+.call-qp-dev-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+.call-qp-dev-label {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 11px;
+  color: rgba(255, 255, 255, 0.72);
+  white-space: nowrap;
+  min-width: 58px;
+}
+
+.call-qp-select {
+  flex: 1;
+  min-width: 0;
+  padding: 5px 8px;
+  border-radius: 8px;
+  border: 1px solid rgba(255, 255, 255, 0.16);
+  background: rgba(15, 23, 42, 0.85);
+  color: #f8fafc;
+  font-size: 11.5px;
+  outline: none;
+}
+
+.call-qp-meters {
+  display: grid;
+  grid-template-columns: repeat(2, 1fr);
+  gap: 8px;
+  margin-bottom: 10px;
+}
+
+.call-qp-meter-box {
+  padding: 6px 8px;
+  border-radius: 10px;
+  background: rgba(255, 255, 255, 0.06);
+}
+
+.call-qp-meter-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  font-size: 10.5px;
+  color: rgba(255, 255, 255, 0.65);
+  margin-bottom: 5px;
+}
+
+.call-qp-bar-track {
+  width: 100%;
+  height: 5px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.14);
+  overflow: hidden;
+}
+
+.call-qp-bar-fill {
+  height: 100%;
+  border-radius: 999px;
+  transition: width 0.2s ease;
+}
+
+.call-qp-bar-fill.is-local {
+  background: #34d399;
+}
+
+.call-qp-bar-fill.is-remote {
+  background: #38bdf8;
+}
+
+.call-live-audio-pill {
+  margin-top: 14px;
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+  padding: 5px 12px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.08);
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  font-size: 11.5px;
+  color: rgba(255, 255, 255, 0.85);
+}
+
+.call-audio-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.call-audio-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: rgba(255, 255, 255, 0.3);
+}
+
+.call-audio-dot.is-hot-local {
+  background: #34d399;
+  box-shadow: 0 0 8px rgba(52, 211, 153, 0.8);
+}
+
+.call-audio-dot.is-hot-remote {
+  background: #38bdf8;
+  box-shadow: 0 0 8px rgba(56, 189, 248, 0.8);
 }
 
 .call-qp-metrics {

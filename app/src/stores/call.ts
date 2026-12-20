@@ -55,6 +55,8 @@ export interface CallNetworkStats {
   resolution: string
   bitrateKbps: number | null
   txBitrateKbps: number | null
+  localAudioLevel: number
+  remoteAudioLevel: number
   audioCodec: string
   videoCodec: string
   qualityTier: QualityTier
@@ -125,8 +127,17 @@ function classifyCandidatePath(localType?: string, remoteType?: string, remoteAd
   return { pathType: 'unknown', pathLabel: 'P2P 直连' }
 }
 
+function isLegacyChromiumWebView(): boolean {
+  if (typeof navigator === 'undefined') return false
+  const m = /Chrome\/(\d+)/.exec(navigator.userAgent || '')
+  return Boolean(m && Number(m[1]) > 0 && Number(m[1]) < 90)
+}
+
 function preferH264Codec(pc: RTCPeerConnection) {
   try {
+    // Legacy Chromium (< 90, e.g. Android WebView 83) has RTX/profile bugs in setCodecPreferences;
+    // let native SDP negotiation pick H.264/VP8 cleanly on those engines.
+    if (isLegacyChromiumWebView()) return
     if (typeof RTCRtpSender === 'undefined' || typeof RTCRtpSender.getCapabilities !== 'function') {
       return
     }
@@ -136,12 +147,15 @@ function preferH264Codec(pc: RTCPeerConnection) {
     if (h264.length === 0) return
     const others = caps.codecs.filter((c) => c.mimeType.toLowerCase() !== 'video/h264')
     for (const t of pc.getTransceivers()) {
-      if (t.sender?.track?.kind === 'video' && typeof t.setCodecPreferences === 'function') {
+      if (
+        (t.sender?.track?.kind === 'video' || t.receiver?.track?.kind === 'video') &&
+        typeof t.setCodecPreferences === 'function'
+      ) {
         t.setCodecPreferences([...h264, ...others])
       }
     }
   } catch {
-    // Graceful no-op on older Chromium WebViews
+    // Graceful no-op on older WebViews
   }
 }
 
@@ -177,6 +191,8 @@ export const useCallStore = defineStore('call', () => {
     resolution: '',
     bitrateKbps: null,
     txBitrateKbps: null,
+    localAudioLevel: 0,
+    remoteAudioLevel: 0,
     audioCodec: '',
     videoCodec: '',
     qualityTier: 'high',
@@ -268,9 +284,9 @@ export const useCallStore = defineStore('call', () => {
         throw new Error('未获得麦克风权限，请在系统设置中允许 SuperLink 使用麦克风')
       }
       if (wantVideo && !perm.video) {
-        uiStore.showToast('未获得相机权限，已降级为语音通话')
+        uiStore.showToast('未获得相机权限，本端将仅发送语音并接收对方画面')
         wantVideo = false
-        mediaType.value = 'audio'
+        videoMuted.value = true
       }
     }
 
@@ -296,23 +312,29 @@ export const useCallStore = defineStore('call', () => {
           },
         })
       } catch {
-        // Fallback to relaxed constraints, then audio-only
         try {
           return await navigator.mediaDevices.getUserMedia({
             audio: audioConstraints,
             video: true,
           })
         } catch {
-          uiStore.showToast('相机不可用，已切换为纯语音通话')
-          mediaType.value = 'audio'
+          uiStore.showToast('本机相机打开失败，将仅发送语音并接收对方画面')
+          videoMuted.value = true
         }
       }
     }
 
-    return await navigator.mediaDevices.getUserMedia({
-      audio: audioConstraints,
-      video: false,
-    })
+    try {
+      return await navigator.mediaDevices.getUserMedia({
+        audio: audioConstraints,
+        video: false,
+      })
+    } catch {
+      return await navigator.mediaDevices.getUserMedia({
+        audio: true,
+        video: false,
+      })
+    }
   }
 
   function clearTimers() {
@@ -414,6 +436,8 @@ export const useCallStore = defineStore('call', () => {
         resolution: '',
         bitrateKbps: null,
         txBitrateKbps: null,
+        localAudioLevel: 0,
+        remoteAudioLevel: 0,
         audioCodec: '',
         videoCodec: '',
         qualityTier: 'high',
@@ -452,6 +476,23 @@ export const useCallStore = defineStore('call', () => {
     phase.value = 'connected'
     statusText.value = '通话中'
     playCallConnectedCue()
+    // Sync initial local mute/camera state so peer knows immediately if camera is unavailable
+    if (activePeer.value && callId.value) {
+      void sendSignal(activePeer.value, {
+        kind: 'media_state',
+        callId: callId.value,
+        audioMuted: audioMuted.value,
+        videoMuted: videoMuted.value,
+        mediaType: mediaType.value,
+      })
+    }
+    // Re-assert speakerphone route after Chromium initializes its WebRTC output sink
+    void applyNativeAudioRoute(true, speakerOn.value)
+    setTimeout(() => {
+      if (hasConnected && phase.value === 'connected') {
+        void applyNativeAudioRoute(true, speakerOn.value)
+      }
+    }, 750)
 
     durationSeconds.value = 0
     if (durationTimer) clearInterval(durationTimer)
@@ -487,6 +528,8 @@ export const useCallStore = defineStore('call', () => {
       let height = 0
       let audioCodecId = ''
       let videoCodecId = ''
+      let localAudioLevel = 0
+      let remoteAudioLevel = 0
 
       report.forEach((stat: Record<string, unknown>) => {
         const type = String(stat.type || '')
@@ -494,6 +537,17 @@ export const useCallStore = defineStore('call', () => {
           const mime = String(stat.mimeType || '')
           const shortName = mime.includes('/') ? mime.split('/')[1]!.toUpperCase() : mime.toUpperCase()
           if (shortName) codecs.set(String(stat.id || ''), shortName)
+        } else if (type === 'media-source' && stat.kind === 'audio') {
+          if (typeof stat.audioLevel === 'number') {
+            localAudioLevel = Math.min(100, Math.round(stat.audioLevel * 100))
+          }
+        } else if (type === 'track' && stat.kind === 'audio' && typeof stat.audioLevel === 'number') {
+          const lvl = Math.min(100, Math.round(stat.audioLevel * 100))
+          if (stat.remoteSource === true) {
+            remoteAudioLevel = Math.max(remoteAudioLevel, lvl)
+          } else {
+            localAudioLevel = Math.max(localAudioLevel, lvl)
+          }
         } else if (type === 'local-candidate' || type === 'remote-candidate') {
           candidates.set(String(stat.id || ''), {
             candidateType: String(stat.candidateType || ''),
@@ -525,8 +579,11 @@ export const useCallStore = defineStore('call', () => {
             maxJitterMs = maxJitterMs === null ? jm : Math.max(maxJitterMs, jm)
           }
           const kind = String(stat.kind || stat.mediaType || '')
-          if (kind === 'audio' && typeof stat.codecId === 'string') {
-            audioCodecId = stat.codecId
+          if (kind === 'audio') {
+            if (typeof stat.codecId === 'string') audioCodecId = stat.codecId
+            if (typeof stat.audioLevel === 'number') {
+              remoteAudioLevel = Math.max(remoteAudioLevel, Math.min(100, Math.round(stat.audioLevel * 100)))
+            }
           } else if (kind === 'video') {
             if (typeof stat.codecId === 'string') videoCodecId = stat.codecId
             if (typeof stat.frameWidth === 'number' && stat.frameWidth > 0) {
@@ -632,6 +689,8 @@ export const useCallStore = defineStore('call', () => {
         resolution: width > 0 && height > 0 ? `${width}×${height}` : stats.value.resolution,
         bitrateKbps,
         txBitrateKbps,
+        localAudioLevel,
+        remoteAudioLevel,
         audioCodec: (audioCodecId && codecs.get(audioCodecId)) || stats.value.audioCodec || 'OPUS',
         videoCodec:
           (videoCodecId && codecs.get(videoCodecId)) ||
@@ -645,7 +704,43 @@ export const useCallStore = defineStore('call', () => {
     }
   }
 
-  function createPeerConnection(peer: PeerDevice, currentCallId: string): RTCPeerConnection {
+  function attachLocalTracks(conn: RTCPeerConnection, isOfferer: boolean) {
+    const stream = localStream.value
+    const hasLocalVideo = Boolean(stream && stream.getVideoTracks().length > 0)
+    if (stream) {
+      for (const track of stream.getTracks()) {
+        const alreadyAdded = conn.getSenders().some((s) => s.track && s.track.id === track.id)
+        if (!alreadyAdded) {
+          conn.addTrack(track, stream)
+        }
+      }
+    }
+    // If offerer is in a video call without a local camera (e.g. camera denied), add a recvonly
+    // video transceiver so we can still receive the peer's camera stream.
+    if (isOfferer && mediaType.value === 'video' && !hasLocalVideo) {
+      const hasVideoTransceiver = conn.getTransceivers().some(
+        (t) => t.receiver?.track?.kind === 'video' || t.sender?.track?.kind === 'video',
+      )
+      if (!hasVideoTransceiver) {
+        conn.addTransceiver('video', { direction: 'recvonly' })
+      }
+    }
+    if (!isOfferer) {
+      for (const t of conn.getTransceivers()) {
+        if (t.sender?.track && t.direction === 'inactive') {
+          t.direction = 'sendrecv'
+        }
+      }
+    } else {
+      preferH264Codec(conn)
+    }
+  }
+
+  function createPeerConnection(
+    peer: PeerDevice,
+    currentCallId: string,
+    attachNow: boolean,
+  ): RTCPeerConnection {
     const conn = new RTCPeerConnection({
       iceServers: buildIceServers(),
       iceCandidatePoolSize: 4,
@@ -678,6 +773,18 @@ export const useCallStore = defineStore('call', () => {
           if (callId.value === currentCallId) {
             publishRemoteTracks()
           }
+        }
+        track.onmute = () => {
+          if (callId.value === currentCallId) {
+            publishRemoteTracks()
+          }
+        }
+        if (track.kind === 'audio') {
+          setTimeout(() => {
+            if (callId.value === currentCallId && phase.value !== 'idle' && phase.value !== 'ended') {
+              void applyNativeAudioRoute(true, speakerOn.value)
+            }
+          }, 450)
         }
       }
       publishRemoteTracks()
@@ -718,12 +825,9 @@ export const useCallStore = defineStore('call', () => {
     conn.oniceconnectionstatechange = handleStateChange
     conn.onconnectionstatechange = handleStateChange
 
-    if (localStream.value) {
-      for (const track of localStream.value.getTracks()) {
-        conn.addTrack(track, localStream.value)
-      }
+    if (attachNow) {
+      attachLocalTracks(conn, true)
     }
-    preferH264Codec(conn)
 
     if (connectTimeout) clearTimeout(connectTimeout)
     connectTimeout = setTimeout(() => {
@@ -796,7 +900,11 @@ export const useCallStore = defineStore('call', () => {
     }
 
     statusText.value = '正在呼叫对方…'
-    startOutgoingRingback()
+    // On native mobile WebViews, never open Web Audio AudioContext concurrently with
+    // an active getUserMedia microphone stream (causes MediaTek/iOS HAL contention).
+    if (!Capacitor.isNativePlatform()) {
+      startOutgoingRingback()
+    }
 
     const ok = await sendSignal(peer, {
       kind: 'invite',
@@ -829,7 +937,7 @@ export const useCallStore = defineStore('call', () => {
     const chosenType = overrideType || mediaType.value
     mediaType.value = chosenType
     speakerOn.value = true
-    stopCallTone()
+    await stopCallTone()
     if (ringTimeout) {
       clearTimeout(ringTimeout)
       ringTimeout = null
@@ -853,7 +961,8 @@ export const useCallStore = defineStore('call', () => {
       return
     }
 
-    pc = createPeerConnection(peer, curId)
+    // Do NOT create RTCPeerConnection or addTrack() yet — wait for Offer so Unified Plan
+    // binds local tracks directly onto the Offer's transceivers without creating orphan tracks.
     await sendSignal(peer, {
       kind: 'accept',
       callId: curId,
@@ -997,11 +1106,12 @@ export const useCallStore = defineStore('call', () => {
 
       startIncomingRingtone()
       if (Capacitor.isNativePlatform()) {
+        const inBackground = document.visibilityState !== 'visible'
         void Sharelib.notifyIncomingMessage({
           title: `${peer.name} 来电`,
           body: mediaType.value === 'video' ? '邀请你进行加密视频通话' : '邀请你进行加密语音通话',
-          playSound: true,
-          showBanner: document.visibilityState !== 'visible',
+          playSound: inBackground,
+          showBanner: inBackground,
         }).catch(() => {})
       }
 
@@ -1065,7 +1175,7 @@ export const useCallStore = defineStore('call', () => {
     }
 
     if (sig.kind === 'accept' && phase.value === 'outgoing') {
-      stopCallTone()
+      await stopCallTone()
       if (ringTimeout) {
         clearTimeout(ringTimeout)
         ringTimeout = null
@@ -1085,7 +1195,7 @@ export const useCallStore = defineStore('call', () => {
 
       try {
         const target = activePeer.value || peer
-        pc = createPeerConnection(target, sig.callId)
+        pc = createPeerConnection(target, sig.callId, true)
         const offer = await pc.createOffer({
           offerToReceiveAudio: true,
           offerToReceiveVideo: mediaType.value === 'video',
@@ -1107,9 +1217,10 @@ export const useCallStore = defineStore('call', () => {
       try {
         const target = activePeer.value || peer
         if (!pc) {
-          pc = createPeerConnection(target, sig.callId)
+          pc = createPeerConnection(target, sig.callId, false)
         }
         await pc.setRemoteDescription(new RTCSessionDescription(sig.sdp))
+        attachLocalTracks(pc, false)
         await flushPendingIce()
         const answer = await pc.createAnswer()
         await pc.setLocalDescription(answer)

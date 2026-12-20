@@ -125,7 +125,7 @@ private final class UIDelegateProxy: NSObject, WKUIDelegate {
         type: WKMediaCaptureType,
         decisionHandler: @escaping (WKPermissionDecision) -> Void
     ) {
-        if origin.`protocol`.lowercased() == "capacitor" && origin.host.lowercased() == "localhost" {
+        if origin.`protocol`.lowercased() == "capacitor" {
             decisionHandler(.grant)
         } else {
             decisionHandler(.prompt)

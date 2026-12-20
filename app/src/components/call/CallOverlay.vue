@@ -23,8 +23,8 @@ const callStore = useCallStore()
 
 const remoteVideoRef = ref<HTMLVideoElement | null>(null)
 const localVideoRef = ref<HTMLVideoElement | null>(null)
-const remoteAudioRef = ref<HTMLAudioElement | null>(null)
 const showQualityPanel = ref(false)
+const remoteVideoHasFrame = ref(false)
 
 const qualityOptions: Array<{ value: QualityMode; label: string }> = [
   { value: 'auto', label: '智能自适应' },
@@ -38,7 +38,9 @@ const isFullScreen = computed(() => isVisible.value && !callStore.minimized)
 const isVideoCall = computed(() => callStore.mediaType === 'video')
 const hasRemoteVideo = computed(() => {
   if (!isVideoCall.value || callStore.remoteVideoMuted || !callStore.remoteStream) return false
-  return callStore.remoteStream.getVideoTracks().some((t) => t.readyState === 'live')
+  const tracks = callStore.remoteStream.getVideoTracks()
+  if (tracks.length === 0) return false
+  return tracks.some((t) => t.readyState === 'live' && (!t.muted || remoteVideoHasFrame.value))
 })
 const hasLocalVideo = computed(() => {
   if (!isVideoCall.value || callStore.videoMuted || !callStore.localStream) return false
@@ -52,32 +54,48 @@ useBackInterceptor(isFullScreen, () => {
   }
 })
 
+function handleRemoteVideoMeta() {
+  const el = remoteVideoRef.value
+  if (!el) return
+  el.muted = false
+  el.volume = 1
+  if (el.videoWidth > 0 && el.videoHeight > 0) {
+    remoteVideoHasFrame.value = true
+  }
+  void el.play().catch(() => {})
+}
+
+function handleLocalVideoMeta() {
+  const el = localVideoRef.value
+  if (!el) return
+  el.muted = true
+  void el.play().catch(() => {})
+}
+
 async function bindStreams() {
   await nextTick()
   const remote = callStore.remoteStream
   const local = callStore.localStream
 
-  if (remoteAudioRef.value) {
-    remoteAudioRef.value.muted = false
-    remoteAudioRef.value.volume = 1
-    if (remoteAudioRef.value.srcObject !== remote) {
-      remoteAudioRef.value.srcObject = remote
-    }
-    if (remote && remote.getAudioTracks().length > 0) {
-      void remoteAudioRef.value.play().catch(() => {})
-    }
-  }
-
   if (remoteVideoRef.value) {
+    remoteVideoRef.value.muted = false
+    remoteVideoRef.value.volume = 1
     if (remoteVideoRef.value.srcObject !== remote) {
       remoteVideoRef.value.srcObject = remote
+      if (!remote) {
+        remoteVideoHasFrame.value = false
+      }
     }
     if (remote) {
+      if (remoteVideoRef.value.videoWidth > 0) {
+        remoteVideoHasFrame.value = true
+      }
       void remoteVideoRef.value.play().catch(() => {})
     }
   }
 
   if (localVideoRef.value) {
+    localVideoRef.value.muted = true
     if (localVideoRef.value.srcObject !== local) {
       localVideoRef.value.srcObject = local
     }
@@ -137,19 +155,27 @@ watch(
   (p) => {
     if (p === 'idle' || p === 'ended') {
       showQualityPanel.value = false
+      remoteVideoHasFrame.value = false
     }
   },
 )
 </script>
 
 <template>
-  <!-- 常驻音频播放器（不用 display:none，避免 Android WebView 83 挂起音频管线） -->
-  <audio
-    ref="remoteAudioRef"
+  <!-- 单一常驻非静音媒体播放器（音频+视频共用同一 Sink，避免 Chromium 83 / WKWebView 双元素冲突与后台静音） -->
+  <video
+    ref="remoteVideoRef"
     autoplay
     playsinline
     webkit-playsinline
-    style="position: fixed; top: 0; left: 0; width: 1px; height: 1px; opacity: 0.001; pointer-events: none;"
+    :class="
+      isFullScreen && hasRemoteVideo
+        ? 'fixed top-0 right-0 bottom-0 left-0 w-full h-full object-cover bg-black z-[95]'
+        : 'fixed top-0 left-0 w-[2px] h-[2px] opacity-[0.001] pointer-events-none z-[1]'
+    "
+    @loadedmetadata="handleRemoteVideoMeta"
+    @loadeddata="handleRemoteVideoMeta"
+    @resize="handleRemoteVideoMeta"
   />
 
   <!-- 最小化悬浮通话胶囊 -->
@@ -172,21 +198,14 @@ watch(
   <!-- 全屏音视频通话遮罩 -->
   <div
     v-if="isFullScreen"
-    class="fixed top-0 right-0 bottom-0 left-0 w-full h-full z-[95] flex flex-col overflow-hidden text-white select-none"
-    style="background: radial-gradient(circle at 50% 24%, #1e293b 0%, #0f172a 52%, #05070d 100%)"
+    class="fixed top-0 right-0 bottom-0 left-0 w-full h-full z-[96] flex flex-col overflow-hidden text-white select-none"
+    :style="
+      hasRemoteVideo
+        ? 'background: transparent'
+        : 'background: radial-gradient(circle at 50% 24%, #1e293b 0%, #0f172a 52%, #05070d 100%)'
+    "
     @click="bindStreams"
   >
-    <!-- 远端全屏视频画布 -->
-    <video
-      v-if="hasRemoteVideo"
-      ref="remoteVideoRef"
-      autoplay
-      playsinline
-      webkit-playsinline
-      muted
-      class="fixed top-0 right-0 bottom-0 left-0 w-full h-full object-cover z-0"
-    />
-
     <!-- 视频模式暗角遮罩，保证顶/底按钮清晰可读 -->
     <div
       v-if="hasRemoteVideo"
@@ -277,6 +296,33 @@ watch(
         </div>
       </div>
 
+      <div class="grid grid-cols-2 gap-2 mb-3">
+        <div class="py-1.5 px-2.5 rounded-xl bg-white/[0.06]">
+          <div class="flex items-center justify-between text-[10px] text-white/60 mb-1">
+            <span>本机收音</span>
+            <span class="font-mono text-white/80">{{ callStore.stats.localAudioLevel }}%</span>
+          </div>
+          <div class="w-full h-1.5 rounded-full bg-white/15 overflow-hidden">
+            <div
+              class="h-full rounded-full bg-emerald-400 transition-all duration-200"
+              :style="{ width: `${Math.max(4, callStore.stats.localAudioLevel)}%` }"
+            />
+          </div>
+        </div>
+        <div class="py-1.5 px-2.5 rounded-xl bg-white/[0.06]">
+          <div class="flex items-center justify-between text-[10px] text-white/60 mb-1">
+            <span>对端声音</span>
+            <span class="font-mono text-white/80">{{ callStore.stats.remoteAudioLevel }}%</span>
+          </div>
+          <div class="w-full h-1.5 rounded-full bg-white/15 overflow-hidden">
+            <div
+              class="h-full rounded-full bg-sky-400 transition-all duration-200"
+              :style="{ width: `${Math.max(4, callStore.stats.remoteAudioLevel)}%` }"
+            />
+          </div>
+        </div>
+      </div>
+
       <div class="grid grid-cols-4 gap-1.5">
         <button
           v-for="opt in qualityOptions"
@@ -310,6 +356,8 @@ watch(
         muted
         class="w-full h-full object-cover"
         :style="callStore.facingMode === 'user' ? 'transform: scaleX(-1)' : ''"
+        @loadedmetadata="handleLocalVideoMeta"
+        @loadeddata="handleLocalVideoMeta"
       />
     </div>
 
@@ -344,6 +392,27 @@ watch(
           <template v-else>
             {{ callStore.statusText }}
           </template>
+        </div>
+
+        <div
+          v-if="callStore.phase === 'connected'"
+          class="mt-4 inline-flex items-center space-x-3 px-3.5 py-1.5 rounded-full bg-white/[0.08] border border-white/10 text-[11px] text-white/80"
+        >
+          <span class="inline-flex items-center">
+            <span
+              class="w-2 h-2 rounded-full mr-1.5"
+              :class="callStore.stats.localAudioLevel > 2 ? 'bg-emerald-400' : 'bg-white/30'"
+            />
+            本麦 {{ callStore.stats.localAudioLevel > 2 ? '有声' : '静音/待机' }}
+          </span>
+          <span class="text-white/25">|</span>
+          <span class="inline-flex items-center">
+            <span
+              class="w-2 h-2 rounded-full mr-1.5"
+              :class="callStore.stats.remoteAudioLevel > 2 ? 'bg-sky-400' : 'bg-white/30'"
+            />
+            对端 {{ callStore.stats.remoteAudioLevel > 2 ? '有声' : '安静' }}
+          </span>
         </div>
 
         <div
