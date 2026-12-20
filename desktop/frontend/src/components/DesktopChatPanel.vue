@@ -18,6 +18,7 @@ import {
   MessageSquare,
   Monitor,
   Paperclip,
+  Phone,
   Plus,
   RotateCcw,
   Send,
@@ -26,9 +27,11 @@ import {
   Sparkles,
   Tablet,
   Trash2,
+  Video,
   X,
 } from 'lucide-vue-next'
 import * as SharelibService from '../../bindings/superlink_desktop/sharelibservice'
+import { useCallStore } from '../stores/call'
 import { extractFirstUrlFromText, useChatStore } from '../stores/chat'
 import { formatHostPort } from '../stores/device'
 import type { ChatMessage, PeerDevice } from '../types/superlink'
@@ -56,6 +59,7 @@ const emit = defineEmits<{
 }>()
 
 const chatStore = useChatStore()
+const callStore = useCallStore()
 const draftText = ref('')
 const replyTo = ref<ChatMessage | null>(null)
 const messageListRef = ref<HTMLElement | null>(null)
@@ -82,6 +86,12 @@ function toggleMessageAlerts() {
   } else {
     emit('toast', '已静音新消息声音与弹窗提醒')
   }
+}
+
+function handleStartCall(type: 'audio' | 'video') {
+  const peer = chatStore.activePeer
+  if (!peer) return
+  void callStore.startCall(peer, type)
 }
 
 async function tryPasteClipboardFiles(e?: ClipboardEvent): Promise<boolean> {
@@ -515,6 +525,24 @@ function clearCurrentChat() {
             <button
               type="button"
               class="btn btn-sm"
+              title="语音通话（局域网/P2P 加密直连）"
+              @click="handleStartCall('audio')"
+            >
+              <Phone :size="14" style="color: var(--success)" />
+              <span>语音</span>
+            </button>
+            <button
+              type="button"
+              class="btn btn-sm"
+              title="视频通话（局域网/P2P 加密直连）"
+              @click="handleStartCall('video')"
+            >
+              <Video :size="14" style="color: var(--primary)" />
+              <span>视频</span>
+            </button>
+            <button
+              type="button"
+              class="btn btn-sm"
               :title="alertEnabled ? '已开启消息声音与弹窗提醒（点击静音）' : '消息提醒已静音（点击开启）'"
               @click="toggleMessageAlerts"
             >
@@ -663,6 +691,17 @@ function clearCurrentChat() {
 
                 <!-- 代码块气泡 -->
                 <pre v-else-if="msg.type === 'code'" class="chat-code">{{ msg.content }}</pre>
+
+                <!-- 通话记录气泡 -->
+                <div
+                  v-else-if="msg.type === 'call'"
+                  style="display: inline-flex; align-items: center; gap: 6px; font-weight: 500; cursor: pointer;"
+                  @click="handleStartCall(msg.content.includes('视频') ? 'video' : 'audio')"
+                >
+                  <Video v-if="msg.content.includes('视频')" :size="15" />
+                  <Phone v-else :size="15" />
+                  <span>{{ msg.content.replace(/^[📞📹]\s*/, '') }}</span>
+                </div>
 
                 <!-- 普通文本 / URL 气泡 -->
                 <div v-else class="chat-text">{{ msg.content }}</div>

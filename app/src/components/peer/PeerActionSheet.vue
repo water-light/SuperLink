@@ -9,11 +9,13 @@ import {
   Gauge,
   Link2,
   MessageSquare,
+  Phone,
   Pin,
   Send,
   ShieldCheck,
   Trash2,
   Unlink,
+  Video,
 } from 'lucide-vue-next'
 import type { QUICSpeedProgressEvent, QUICSpeedResult } from '@/plugins/sharelib'
 import type { PeerDevice } from '@/types/superlink'
@@ -32,6 +34,7 @@ const props = defineProps<{
 const emit = defineEmits<{
   close: []
   openChat: [peer: PeerDevice]
+  startCall: [peer: PeerDevice, type: 'audio' | 'video']
   sendFile: [peer: PeerDevice]
   sendClipboard: [peer: PeerDevice, text: string]
   speedTest: [peer: PeerDevice]
@@ -100,10 +103,30 @@ function onTrustToggleChange() {
     <div v-if="peer" class="pb-5">
       <!-- 快捷传输操作区 -->
       <div v-if="isOnline" class="px-4 pt-3 pb-1 space-y-2">
-        <k-button rounded class="w-full" @click="emit('openChat', peer)">
-          <MessageSquare class="w-4 h-4 mr-1.5" />
-          <span>开始聊天</span>
-        </k-button>
+        <div class="flex items-center space-x-2">
+          <k-button rounded class="flex-1 !px-2 whitespace-nowrap" @click="emit('openChat', peer)">
+            <MessageSquare class="w-3.5 h-3.5 mr-1 shrink-0" />
+            <span>开始聊天</span>
+          </k-button>
+          <k-button
+            rounded
+            tonal
+            class="flex-1 !px-2 whitespace-nowrap"
+            @click="emit('startCall', peer, 'audio')"
+          >
+            <Phone class="w-3.5 h-3.5 mr-1 shrink-0" />
+            <span>语音通话</span>
+          </k-button>
+          <k-button
+            rounded
+            tonal
+            class="flex-1 !px-2 whitespace-nowrap"
+            @click="emit('startCall', peer, 'video')"
+          >
+            <Video class="w-3.5 h-3.5 mr-1 shrink-0" />
+            <span>视频通话</span>
+          </k-button>
+        </div>
         <div class="flex items-center space-x-2">
           <k-button rounded tonal class="flex-1 !px-2 whitespace-nowrap" @click="emit('sendFile', peer)">
             <Send class="w-3.5 h-3.5 mr-1 shrink-0" />

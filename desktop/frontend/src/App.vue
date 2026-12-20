@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onMounted, onUnmounted, ref } from 'vue'
+import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
 import { Events } from '@wailsio/runtime'
 import {
   ArrowDown,
@@ -49,8 +49,10 @@ import type {
   DesktopFileEvent,
   PickedFileInfo,
 } from '../bindings/superlink_desktop/models'
+import DesktopCallOverlay from './components/DesktopCallOverlay.vue'
 import DesktopChatPanel from './components/DesktopChatPanel.vue'
 import DesktopP2PPanel from './components/DesktopP2PPanel.vue'
+import { useCallStore } from './stores/call'
 import { useChatStore } from './stores/chat'
 import { formatHostPort, useDeviceStore } from './stores/device'
 import {
@@ -70,7 +72,18 @@ type NavTab = 'peers' | 'p2p' | 'chat' | 'transfers' | 'clipboard' | 'diagnostic
 
 const deviceStore = useDeviceStore()
 const chatStore = useChatStore()
+const callStore = useCallStore()
 const activeTab = ref<NavTab>('peers')
+
+watch(
+  () => callStore.noticeToast,
+  (msg) => {
+    if (msg) {
+      showToast(msg)
+      callStore.noticeToast = ''
+    }
+  },
+)
 const mainScrollRef = ref<HTMLElement | null>(null)
 
 function selectTab(tab: NavTab) {
@@ -2191,6 +2204,9 @@ onUnmounted(() => {
         </div>
       </div>
     </div>
+
+    <!-- 音视频通话浮层 -->
+    <DesktopCallOverlay />
 
     <!-- Toast -->
     <div v-if="toastMessage" class="toast">{{ toastMessage }}</div>

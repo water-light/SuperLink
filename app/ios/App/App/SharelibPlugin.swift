@@ -44,6 +44,8 @@ public class SharelibPlugin: CAPPlugin, CAPBridgedPlugin {
         CAPPluginMethod(name: "p2pCancelPunch", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "scanQrCode", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "notifyIncomingMessage", returnType: CAPPluginReturnPromise),
+        CAPPluginMethod(name: "ensureMediaPermissions", returnType: CAPPluginReturnPromise),
+        CAPPluginMethod(name: "setCallAudioRoute", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "setClipboardAutoSync", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "getSystemClipboard", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "setSystemClipboard", returnType: CAPPluginReturnPromise),
@@ -871,6 +873,69 @@ public class SharelibPlugin: CAPPlugin, CAPBridgedPlugin {
             self.stateLock.unlock()
             let cancelled = node?.cancelP2PPunch() ?? false
             call.resolve(["cancelled": cancelled])
+        }
+    }
+
+    @objc func ensureMediaPermissions(_ call: CAPPluginCall) {
+        let needVideo = call.getBool("video") ?? false
+        let requestMic: (@escaping (Bool) -> Void) -> Void = { done in
+            AVAudioSession.sharedInstance().requestRecordPermission { granted in
+                done(granted)
+            }
+        }
+        let requestCam: (@escaping (Bool) -> Void) -> Void = { done in
+            if !needVideo {
+                done(true)
+                return
+            }
+            let status = AVCaptureDevice.authorizationStatus(for: .video)
+            if status == .authorized {
+                done(true)
+            } else if status == .notDetermined {
+                AVCaptureDevice.requestAccess(for: .video) { granted in
+                    done(granted)
+                }
+            } else {
+                done(false)
+            }
+        }
+
+        requestMic { audioGranted in
+            requestCam { videoGranted in
+                DispatchQueue.main.async {
+                    call.resolve([
+                        "granted": audioGranted && (!needVideo || videoGranted),
+                        "audio": audioGranted,
+                        "video": needVideo ? videoGranted : false
+                    ])
+                }
+            }
+        }
+    }
+
+    @objc func setCallAudioRoute(_ call: CAPPluginCall) {
+        let active = call.getBool("active") ?? false
+        let speaker = call.getBool("speaker") ?? false
+        DispatchQueue.main.async {
+            UIApplication.shared.isIdleTimerDisabled = active
+            let session = AVAudioSession.sharedInstance()
+            do {
+                if active {
+                    var options: AVAudioSession.CategoryOptions = [.allowBluetooth]
+                    if speaker {
+                        options.insert(.defaultToSpeaker)
+                    }
+                    try session.setCategory(.playAndRecord, mode: .voiceChat, options: options)
+                    try session.setActive(true, options: [])
+                    try session.overrideOutputAudioPort(speaker ? .speaker : .none)
+                } else {
+                    try session.overrideOutputAudioPort(.none)
+                    try session.setActive(false, options: [.notifyOthersOnDeactivation])
+                }
+                call.resolve(["ok": true, "active": active, "speaker": speaker])
+            } catch {
+                call.resolve(["ok": false, "error": error.localizedDescription])
+            }
         }
     }
 

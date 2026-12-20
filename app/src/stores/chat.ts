@@ -15,6 +15,7 @@ import type {
   PeerDevice,
 } from '@/types/superlink'
 import { formatHostPort, useDeviceStore } from '@/stores/device'
+import { useCallStore } from '@/stores/call'
 import { useUiStore } from '@/stores/ui'
 import { parseStickerPayload, type BuiltinSticker } from '@/utils/stickers'
 
@@ -73,6 +74,17 @@ function extractIp(remoteAddr?: string): string {
   }
   const idx = raw.lastIndexOf(':')
   return idx > 0 ? raw.slice(0, idx) : raw
+}
+
+function extractPort(remoteAddr?: string): number {
+  const raw = (remoteAddr || '').trim()
+  if (!raw) return 4433
+  const idx = raw.lastIndexOf(':')
+  if (idx > 0 && (!raw.startsWith('[') || raw.indexOf(']') < idx)) {
+    const p = Number(raw.slice(idx + 1))
+    if (Number.isFinite(p) && p > 0 && p <= 65535) return p
+  }
+  return 4433
 }
 
 function loadPersisted(): PersistedChatState {
@@ -662,11 +674,48 @@ export const useChatStore = defineStore('chat', () => {
     if (changed) persist()
   }
 
+  function appendCallRecord(peer: PeerDevice, dir: 'outgoing' | 'incoming', summary: string) {
+    const ts = Date.now()
+    const msg: ChatMessage = {
+      id: `call_${ts}_${Math.random().toString(36).slice(2, 6)}`,
+      peerId: peer.id,
+      direction: dir,
+      senderName: dir === 'outgoing' ? deviceStore.localDevice.name : peer.name,
+      type: 'call',
+      content: summary,
+      createdAt: ts,
+      status: 'delivered',
+    }
+    appendMessage(peer.id, msg)
+    ensureMeta(peer.id, peer.name, peer.platform, peer.ip, peer.port, summary, ts)
+  }
+
   function handleIncomingChat(ev: QUICChatReceivedEvent) {
     if (!ev?.content) return
     const peerId = resolvePeerId(ev.senderId, ev.remoteAddr, ev.senderName)
     if (ev.contentType === 'read_receipt') {
       applyReadReceipt(peerId, ev.content)
+      return
+    }
+    if (ev.contentType === 'call_signal') {
+      const ip = extractIp(ev.remoteAddr)
+      const live = deviceStore.getPeerById(peerId)
+      const callPeer: PeerDevice = live || {
+        id: peerId,
+        name: ev.senderName || ip || '局域网设备',
+        deviceType: normalizePlatform(ev.senderPlatform) === 'windows' || normalizePlatform(ev.senderPlatform) === 'macos' ? 'desktop' : 'phone',
+        platform: normalizePlatform(ev.senderPlatform),
+        ip,
+        port: extractPort(ev.remoteAddr),
+        protocol: 'QUIC',
+        status: 'online',
+        trusted: false,
+        fingerprint: '',
+        lastSeen: Date.now(),
+        source: 'p2p',
+      }
+      const callStore = useCallStore()
+      void callStore.handleIncomingSignal(callPeer, ev.content, ev)
       return
     }
 
@@ -844,6 +893,7 @@ export const useChatStore = defineStore('chat', () => {
     sendText,
     sendSticker,
     sendCustomSticker,
+    appendCallRecord,
     retryMessage,
     pickAndSendFiles,
     init,

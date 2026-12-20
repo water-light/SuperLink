@@ -93,6 +93,7 @@ export type ChatMessageType =
   | 'file'
   | 'sticker'
   | 'custom_sticker'
+  | 'call'
 
 export type ChatDeliveryStatus = 'sending' | 'delivered' | 'read' | 'failed'
 

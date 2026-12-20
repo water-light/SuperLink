@@ -11,8 +11,10 @@ import android.content.Context;
 import android.content.Intent;
 import android.content.pm.PackageManager;
 import android.database.Cursor;
+import android.media.AudioManager;
 import android.media.Ringtone;
 import android.media.RingtoneManager;
+import android.view.WindowManager;
 import android.net.ConnectivityManager;
 import android.net.LinkAddress;
 import android.net.LinkProperties;
@@ -36,11 +38,14 @@ import androidx.core.content.ContextCompat;
 import androidx.core.content.FileProvider;
 import com.getcapacitor.JSArray;
 import com.getcapacitor.JSObject;
+import com.getcapacitor.PermissionState;
 import com.getcapacitor.Plugin;
 import com.getcapacitor.PluginCall;
 import com.getcapacitor.PluginMethod;
 import com.getcapacitor.annotation.ActivityCallback;
 import com.getcapacitor.annotation.CapacitorPlugin;
+import com.getcapacitor.annotation.Permission;
+import com.getcapacitor.annotation.PermissionCallback;
 import java.io.File;
 import java.net.Inet4Address;
 import java.net.InetAddress;
@@ -63,7 +68,22 @@ import sharelib.QUICNode;
 import sharelib.QUICSpeedListener;
 import sharelib.Sharelib;
 
-@CapacitorPlugin(name = "Sharelib")
+@CapacitorPlugin(
+    name = "Sharelib",
+    permissions = {
+        @Permission(
+            strings = {
+                android.Manifest.permission.RECORD_AUDIO,
+                android.Manifest.permission.MODIFY_AUDIO_SETTINGS
+            },
+            alias = "microphone"
+        ),
+        @Permission(
+            strings = { android.Manifest.permission.CAMERA },
+            alias = "camera"
+        )
+    }
+)
 public class SharelibPlugin extends Plugin {
 
     private final ExecutorService executor = Executors.newCachedThreadPool();
@@ -620,6 +640,81 @@ public class SharelibPlugin extends Plugin {
         JSObject ret = new JSObject();
         ret.put("files", files);
         call.resolve(ret);
+    }
+
+    @PluginMethod
+    public void ensureMediaPermissions(PluginCall call) {
+        final boolean needVideo = call.getBoolean("video", false);
+        boolean micGranted = getPermissionState("microphone") == PermissionState.GRANTED;
+        boolean camGranted = !needVideo || getPermissionState("camera") == PermissionState.GRANTED;
+        if (micGranted && camGranted) {
+            JSObject ret = new JSObject();
+            ret.put("granted", true);
+            ret.put("audio", true);
+            ret.put("video", needVideo);
+            call.resolve(ret);
+            return;
+        }
+        String[] aliases = needVideo
+            ? new String[] { "microphone", "camera" }
+            : new String[] { "microphone" };
+        requestPermissionForAliases(aliases, call, "handleMediaPermissionsCallback");
+    }
+
+    @PermissionCallback
+    private void handleMediaPermissionsCallback(PluginCall call) {
+        if (call == null) {
+            return;
+        }
+        boolean needVideo = call.getBoolean("video", false);
+        boolean micGranted = getPermissionState("microphone") == PermissionState.GRANTED;
+        boolean camGranted = getPermissionState("camera") == PermissionState.GRANTED;
+        JSObject ret = new JSObject();
+        ret.put("granted", micGranted && (!needVideo || camGranted));
+        ret.put("audio", micGranted);
+        ret.put("video", camGranted);
+        call.resolve(ret);
+    }
+
+    @PluginMethod
+    public void setCallAudioRoute(PluginCall call) {
+        final boolean active = call.getBoolean("active", false);
+        final boolean speaker = call.getBoolean("speaker", false);
+        mainHandler.post(() -> {
+            try {
+                Context ctx = getContext();
+                if (ctx != null) {
+                    AudioManager am = (AudioManager) ctx.getSystemService(Context.AUDIO_SERVICE);
+                    if (am != null) {
+                        if (active) {
+                            am.setMode(AudioManager.MODE_IN_COMMUNICATION);
+                            am.setSpeakerphoneOn(speaker);
+                        } else {
+                            am.setSpeakerphoneOn(false);
+                            am.setMode(AudioManager.MODE_NORMAL);
+                        }
+                    }
+                }
+                Activity act = getActivity();
+                if (act != null && act.getWindow() != null) {
+                    if (active) {
+                        act.getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+                    } else {
+                        act.getWindow().clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+                    }
+                }
+                JSObject ret = new JSObject();
+                ret.put("ok", true);
+                ret.put("active", active);
+                ret.put("speaker", speaker);
+                call.resolve(ret);
+            } catch (Throwable t) {
+                JSObject ret = new JSObject();
+                ret.put("ok", false);
+                ret.put("error", t.getMessage() != null ? t.getMessage() : "audio route error");
+                call.resolve(ret);
+            }
+        });
     }
 
     @PluginMethod
@@ -1606,6 +1701,20 @@ public class SharelibPlugin extends Plugin {
 
     @Override
     protected void handleOnDestroy() {
+        mainHandler.post(() -> {
+            try {
+                Context ctx = getContext();
+                if (ctx != null) {
+                    AudioManager am = (AudioManager) ctx.getSystemService(Context.AUDIO_SERVICE);
+                    if (am != null) {
+                        am.setSpeakerphoneOn(false);
+                        am.setMode(AudioManager.MODE_NORMAL);
+                    }
+                }
+            } catch (Throwable ignored) {
+                // Ignore audio cleanup errors
+            }
+        });
         unregisterWifiNetworkCallback();
         mainHandler.post(this::unregisterPrimaryClipListener);
         synchronized (quicLock) {

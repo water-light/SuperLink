@@ -371,6 +371,13 @@ export interface SharelibPlugin {
     playSound?: boolean
     showBanner?: boolean
   }): Promise<{ ok: boolean }>
+  ensureMediaPermissions(options?: {
+    video?: boolean
+  }): Promise<{ granted: boolean; audio: boolean; video: boolean }>
+  setCallAudioRoute(options: {
+    active: boolean
+    speaker: boolean
+  }): Promise<{ ok: boolean; active?: boolean; speaker?: boolean; error?: string }>
 
   addListener(
     eventName: 'message',

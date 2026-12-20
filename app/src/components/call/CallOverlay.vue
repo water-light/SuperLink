@@ -1,0 +1,396 @@
+<script setup lang="ts">
+import { computed, nextTick, ref, watch } from 'vue'
+import {
+  Mic,
+  MicOff,
+  Minimize2,
+  Phone,
+  PhoneOff,
+  ShieldCheck,
+  SwitchCamera,
+  Video,
+  VideoOff,
+  Volume2,
+  Volume1,
+  Wifi,
+} from 'lucide-vue-next'
+import { useBackInterceptor } from '@/composables/useBackInterceptor'
+import { useCallStore } from '@/stores/call'
+import DeviceIcon from '@/components/common/DeviceIcon.vue'
+
+const callStore = useCallStore()
+
+const remoteVideoRef = ref<HTMLVideoElement | null>(null)
+const localVideoRef = ref<HTMLVideoElement | null>(null)
+const remoteAudioRef = ref<HTMLAudioElement | null>(null)
+
+const isVisible = computed(() => callStore.phase !== 'idle')
+const isFullScreen = computed(() => isVisible.value && !callStore.minimized)
+const isVideoCall = computed(() => callStore.mediaType === 'video')
+const hasRemoteVideo = computed(() => {
+  if (!isVideoCall.value || callStore.remoteVideoMuted || !callStore.remoteStream) return false
+  return callStore.remoteStream.getVideoTracks().some((t) => t.readyState === 'live')
+})
+const hasLocalVideo = computed(() => {
+  if (!isVideoCall.value || callStore.videoMuted || !callStore.localStream) return false
+  return callStore.localStream.getVideoTracks().some((t) => t.readyState === 'live')
+})
+
+// Android hardware back minimizes active call instead of exiting app
+useBackInterceptor(isFullScreen, () => {
+  if (callStore.phase === 'connected' || callStore.phase === 'connecting' || callStore.phase === 'outgoing') {
+    callStore.minimized = true
+  }
+})
+
+async function bindStreams() {
+  await nextTick()
+  const remote = callStore.remoteStream
+  const local = callStore.localStream
+
+  if (remoteAudioRef.value) {
+    if (remoteAudioRef.value.srcObject !== remote) {
+      remoteAudioRef.value.srcObject = remote
+    }
+    if (remote) {
+      void remoteAudioRef.value.play().catch(() => {})
+    }
+  }
+
+  if (remoteVideoRef.value) {
+    if (remoteVideoRef.value.srcObject !== remote) {
+      remoteVideoRef.value.srcObject = remote
+    }
+    if (remote) {
+      void remoteVideoRef.value.play().catch(() => {})
+    }
+  }
+
+  if (localVideoRef.value) {
+    if (localVideoRef.value.srcObject !== local) {
+      localVideoRef.value.srcObject = local
+    }
+    if (local) {
+      void localVideoRef.value.play().catch(() => {})
+    }
+  }
+}
+
+watch(
+  () => [
+    callStore.remoteStream,
+    callStore.localStream,
+    callStore.phase,
+    callStore.minimized,
+    callStore.mediaType,
+    callStore.videoMuted,
+    callStore.remoteVideoMuted,
+  ],
+  () => {
+    void bindStreams()
+  },
+  { immediate: true },
+)
+
+const statsSummary = computed(() => {
+  const s = callStore.stats
+  const parts: string[] = [s.pathLabel]
+  if (s.rttMs !== null) parts.push(`${s.rttMs}ms`)
+  if (isVideoCall.value && s.resolution) parts.push(s.resolution)
+  return parts.join(' · ')
+})
+</script>
+
+<template>
+  <!-- 常驻隐藏音频播放器：最小化或纯语音模式下保持远程人声持续输出 -->
+  <audio ref="remoteAudioRef" autoplay playsinline class="hidden" />
+
+  <!-- 最小化悬浮通话胶囊 -->
+  <button
+    v-if="isVisible && callStore.minimized"
+    type="button"
+    class="fixed right-3 z-[92] flex items-center space-x-2 px-3.5 py-2 rounded-full bg-[#111827]/95 text-white shadow-2xl border border-emerald-400/35 active:scale-95 transition-transform"
+    style="top: calc(14px + env(safe-area-inset-top, 0px))"
+    @click="callStore.minimized = false"
+  >
+    <span class="w-2.5 h-2.5 rounded-full bg-emerald-400 animate-pulse shrink-0" />
+    <span class="text-xs font-semibold max-w-[110px] truncate">
+      {{ callStore.activePeer?.name || '通话中' }}
+    </span>
+    <span class="text-xs font-mono text-emerald-300 sl-mono-pill shrink-0">
+      {{ callStore.phase === 'connected' ? callStore.formattedDuration : '连接中' }}
+    </span>
+  </button>
+
+  <!-- 全屏音视频通话遮罩 -->
+  <div
+    v-if="isFullScreen"
+    class="fixed top-0 right-0 bottom-0 left-0 w-full h-full z-[95] flex flex-col overflow-hidden text-white select-none"
+    style="background: radial-gradient(circle at 50% 24%, #1e293b 0%, #0f172a 52%, #05070d 100%)"
+  >
+    <!-- 远端全屏视频画布 -->
+    <video
+      v-if="hasRemoteVideo"
+      ref="remoteVideoRef"
+      autoplay
+      playsinline
+      webkit-playsinline
+      muted
+      class="fixed top-0 right-0 bottom-0 left-0 w-full h-full object-cover z-0"
+    />
+
+    <!-- 视频模式暗角遮罩，保证顶/底按钮清晰可读 -->
+    <div
+      v-if="hasRemoteVideo"
+      class="fixed top-0 right-0 bottom-0 left-0 pointer-events-none z-[1]"
+      style="background: linear-gradient(to bottom, rgba(0,0,0,0.52) 0%, rgba(0,0,0,0.06) 30%, rgba(0,0,0,0.08) 65%, rgba(0,0,0,0.68) 100%)"
+    />
+
+    <!-- 顶部状态栏 -->
+    <div
+      class="relative z-10 flex items-center justify-between px-4 pb-3"
+      style="padding-top: calc(14px + env(safe-area-inset-top, 0px))"
+    >
+      <button
+        v-if="callStore.phase !== 'incoming' && callStore.phase !== 'ended'"
+        type="button"
+        aria-label="最小化通话"
+        class="w-10 h-10 rounded-full bg-white/15 backdrop-blur-md flex items-center justify-center active:scale-90 transition-transform shrink-0"
+        @click="callStore.minimized = true"
+      >
+        <Minimize2 class="w-4 h-4" />
+      </button>
+      <div v-else class="w-10 h-10 shrink-0" />
+
+      <div
+        class="inline-flex items-center px-3 py-1.5 rounded-full bg-black/35 backdrop-blur-md border border-white/15 text-[11px] font-medium text-white/90 max-w-[68%]"
+      >
+        <ShieldCheck
+          v-if="callStore.phase !== 'connected'"
+          class="w-3.5 h-3.5 mr-1.5 text-emerald-400 shrink-0"
+        />
+        <Wifi v-else class="w-3.5 h-3.5 mr-1.5 text-emerald-400 shrink-0" />
+        <span class="truncate sl-mono-pill">
+          {{ callStore.phase === 'connected' ? statsSummary : 'QUIC TLS 1.3 · 端到端加密' }}
+        </span>
+      </div>
+
+      <button
+        v-if="isVideoCall && callStore.phase !== 'incoming' && callStore.phase !== 'ended'"
+        type="button"
+        aria-label="切换前后摄像头"
+        class="w-10 h-10 rounded-full bg-white/15 backdrop-blur-md flex items-center justify-center active:scale-90 transition-transform shrink-0"
+        @click="callStore.switchCamera()"
+      >
+        <SwitchCamera class="w-4 h-4" />
+      </button>
+      <div v-else class="w-10 h-10 shrink-0" />
+    </div>
+
+    <!-- 本地小窗画面（视频通话且摄像头开启时） -->
+    <div
+      v-if="hasLocalVideo"
+      class="fixed right-4 z-20 w-[108px] h-[154px] rounded-2xl overflow-hidden bg-black/70 border border-white/25 shadow-2xl"
+      style="top: calc(74px + env(safe-area-inset-top, 0px))"
+      @click="callStore.switchCamera()"
+    >
+      <video
+        ref="localVideoRef"
+        autoplay
+        playsinline
+        webkit-playsinline
+        muted
+        class="w-full h-full object-cover"
+        :style="callStore.facingMode === 'user' ? 'transform: scaleX(-1)' : ''"
+      />
+    </div>
+
+    <!-- 中央设备头像与通话状态（纯语音或远端无画面时） -->
+    <div class="relative z-10 flex-1 flex flex-col items-center justify-center px-6 text-center">
+      <template v-if="!hasRemoteVideo">
+        <div class="relative mb-6 flex items-center justify-center">
+          <span
+            v-if="callStore.phase === 'incoming' || callStore.phase === 'outgoing'"
+            class="call-pulse-ring"
+          />
+          <div
+            class="w-24 h-24 rounded-[28px] bg-white/10 backdrop-blur-xl border border-white/20 flex items-center justify-center shadow-2xl"
+          >
+            <DeviceIcon
+              v-if="callStore.activePeer"
+              :device-type="callStore.activePeer.deviceType"
+              :platform="callStore.activePeer.platform"
+              :active="true"
+              size="lg"
+            />
+          </div>
+        </div>
+
+        <div class="text-2xl font-bold tracking-tight max-w-full truncate">
+          {{ callStore.activePeer?.name || '对端设备' }}
+        </div>
+        <div class="mt-2 text-sm text-white/75 sl-mono-pill">
+          <template v-if="callStore.phase === 'connected'">
+            {{ callStore.formattedDuration }}
+          </template>
+          <template v-else>
+            {{ callStore.statusText }}
+          </template>
+        </div>
+
+        <div
+          v-if="callStore.remoteAudioMuted && callStore.phase === 'connected'"
+          class="mt-3 inline-flex items-center px-3 py-1 rounded-full bg-white/10 text-xs text-white/80"
+        >
+          <MicOff class="w-3.5 h-3.5 mr-1.5 text-amber-300" />
+          <span>对方已静音</span>
+        </div>
+      </template>
+
+      <!-- 视频已接通时底部上方精简浮标显示对方昵称与时长 -->
+      <div
+        v-else
+        class="mt-auto mb-4 px-3.5 py-1.5 rounded-full bg-black/40 backdrop-blur-md text-xs font-semibold text-white/95 sl-mono-pill"
+      >
+        {{ callStore.activePeer?.name }} ·
+        {{ callStore.phase === 'connected' ? callStore.formattedDuration : callStore.statusText }}
+        <span v-if="callStore.remoteAudioMuted" class="ml-1.5 text-amber-300">(对方静音)</span>
+      </div>
+    </div>
+
+    <!-- 底部控制栏 -->
+    <div
+      class="relative z-10 px-6 pt-3"
+      style="padding-bottom: calc(28px + env(safe-area-inset-bottom, 0px))"
+    >
+      <!-- 来电振铃控制 -->
+      <template v-if="callStore.phase === 'incoming'">
+        <div v-if="isVideoCall" class="flex justify-center mb-5">
+          <button
+            type="button"
+            class="inline-flex items-center px-4 py-2 rounded-full bg-white/15 backdrop-blur-md text-xs font-semibold text-white active:scale-95 transition-transform"
+            @click="callStore.acceptIncomingCall('audio')"
+          >
+            <Phone class="w-3.5 h-3.5 mr-1.5" />
+            <span>仅语音接听</span>
+          </button>
+        </div>
+
+        <div class="flex items-center justify-around max-w-[300px] mx-auto">
+          <div class="flex flex-col items-center">
+            <button
+              type="button"
+              aria-label="拒绝通话"
+              class="w-16 h-16 rounded-full bg-red-500 text-white flex items-center justify-center shadow-xl active:scale-90 transition-transform"
+              @click="callStore.rejectIncomingCall()"
+            >
+              <PhoneOff class="w-7 h-7" />
+            </button>
+            <span class="mt-2 text-xs text-white/80">拒绝</span>
+          </div>
+
+          <div class="flex flex-col items-center">
+            <button
+              type="button"
+              aria-label="接听通话"
+              class="w-16 h-16 rounded-full bg-emerald-500 text-white flex items-center justify-center shadow-xl active:scale-90 transition-transform"
+              @click="callStore.acceptIncomingCall()"
+            >
+              <Video v-if="isVideoCall" class="w-7 h-7" />
+              <Phone v-else class="w-7 h-7" />
+            </button>
+            <span class="mt-2 text-xs text-white/80">接听</span>
+          </div>
+        </div>
+      </template>
+
+      <!-- 通话中 / 呼叫中控制 -->
+      <template v-else-if="callStore.phase !== 'ended'">
+        <div class="flex items-center justify-around max-w-[340px] mx-auto mb-6">
+          <div class="flex flex-col items-center">
+            <button
+              type="button"
+              aria-label="静音"
+              class="w-14 h-14 rounded-full flex items-center justify-center backdrop-blur-md active:scale-90 transition-transform"
+              :class="callStore.audioMuted ? 'bg-white text-slate-900' : 'bg-white/15 text-white'"
+              @click="callStore.toggleMute()"
+            >
+              <MicOff v-if="callStore.audioMuted" class="w-6 h-6" />
+              <Mic v-else class="w-6 h-6" />
+            </button>
+            <span class="mt-1.5 text-[11px] text-white/80">
+              {{ callStore.audioMuted ? '已静音' : '麦克风' }}
+            </span>
+          </div>
+
+          <div class="flex flex-col items-center">
+            <button
+              type="button"
+              aria-label="免提切换"
+              class="w-14 h-14 rounded-full flex items-center justify-center backdrop-blur-md active:scale-90 transition-transform"
+              :class="callStore.speakerOn ? 'bg-white text-slate-900' : 'bg-white/15 text-white'"
+              @click="callStore.toggleSpeaker()"
+            >
+              <Volume2 v-if="callStore.speakerOn" class="w-6 h-6" />
+              <Volume1 v-else class="w-6 h-6" />
+            </button>
+            <span class="mt-1.5 text-[11px] text-white/80">
+              {{ callStore.speakerOn ? '免提' : '听筒' }}
+            </span>
+          </div>
+
+          <div v-if="isVideoCall" class="flex flex-col items-center">
+            <button
+              type="button"
+              aria-label="开关摄像头"
+              class="w-14 h-14 rounded-full flex items-center justify-center backdrop-blur-md active:scale-90 transition-transform"
+              :class="callStore.videoMuted ? 'bg-white text-slate-900' : 'bg-white/15 text-white'"
+              @click="callStore.toggleCamera()"
+            >
+              <VideoOff v-if="callStore.videoMuted" class="w-6 h-6" />
+              <Video v-else class="w-6 h-6" />
+            </button>
+            <span class="mt-1.5 text-[11px] text-white/80">
+              {{ callStore.videoMuted ? '画面已关' : '摄像头' }}
+            </span>
+          </div>
+        </div>
+
+        <div class="flex justify-center">
+          <button
+            type="button"
+            aria-label="挂断"
+            class="w-16 h-16 rounded-full bg-red-500 text-white flex items-center justify-center shadow-xl active:scale-90 transition-transform"
+            @click="callStore.hangup()"
+          >
+            <PhoneOff class="w-7 h-7" />
+          </button>
+        </div>
+      </template>
+    </div>
+  </div>
+</template>
+
+<style scoped>
+.call-pulse-ring {
+  position: absolute;
+  width: 112px;
+  height: 112px;
+  border-radius: 34px;
+  border: 2px solid rgba(52, 211, 153, 0.55);
+  animation: call-pulse 1.8s cubic-bezier(0.22, 1, 0.36, 1) infinite;
+  pointer-events: none;
+}
+
+@keyframes call-pulse {
+  0% {
+    transform: scale(0.92);
+    opacity: 0.9;
+  }
+  100% {
+    transform: scale(1.42);
+    opacity: 0;
+  }
+}
+</style>
+

@@ -17,16 +17,19 @@ import {
   Image as ImageIcon,
   MessageSquare,
   Paperclip,
+  Phone,
   Plus,
   RotateCcw,
   Send,
   Smile,
   Sparkles,
   Trash2,
+  Video,
   X,
 } from 'lucide-vue-next'
 import { Sharelib } from '@/plugins/sharelib'
 import { safeBack } from '@/router'
+import { useCallStore } from '@/stores/call'
 import { extractChatFirstUrl, useChatStore } from '@/stores/chat'
 import { useClipboardStore } from '@/stores/clipboard'
 import { useUiStore } from '@/stores/ui'
@@ -47,6 +50,7 @@ import {
 defineOptions({ name: 'ChatDetailView' })
 
 const route = useRoute()
+const callStore = useCallStore()
 const chatStore = useChatStore()
 const clipboardStore = useClipboardStore()
 const uiStore = useUiStore()
@@ -196,6 +200,12 @@ function handleToggleAlerts() {
   uiStore.showToast(enabled ? '已开启新消息弹窗与声音提示' : '已静音消息提醒')
 }
 
+function handleStartCall(type: 'audio' | 'video') {
+  const target = peer.value
+  if (!target) return
+  void callStore.startCall(target, type)
+}
+
 function toggleStickerDrawer() {
   showStickerDrawer.value = !showStickerDrawer.value
   if (showStickerDrawer.value) {
@@ -301,7 +311,23 @@ function deleteCustomSticker(id: string) {
           <k-navbar-back-link text="返回" @click="safeBack('/chat')" />
         </template>
         <template #right>
-          <div class="flex items-center space-x-2 pr-1">
+          <div class="flex items-center space-x-1.5 pr-1">
+            <button
+              type="button"
+              aria-label="语音通话"
+              class="sl-navbar-btn"
+              @click="handleStartCall('audio')"
+            >
+              <Phone class="w-4 h-4 text-emerald-600 dark:text-emerald-400" />
+            </button>
+            <button
+              type="button"
+              aria-label="视频通话"
+              class="sl-navbar-btn"
+              @click="handleStartCall('video')"
+            >
+              <Video class="w-4 h-4 text-[#007aff]" />
+            </button>
             <button
               type="button"
               :aria-label="chatStore.alertEnabled ? '静音提醒' : '开启声音与弹窗提醒'"
@@ -463,6 +489,17 @@ function deleteCustomSticker(id: string) {
                     : 'bg-black/[0.05] dark:bg-white/[0.08]'
                 "
               >{{ msg.content }}</pre>
+
+              <!-- 通话记录消息 -->
+              <div
+                v-else-if="msg.type === 'call'"
+                class="flex items-center space-x-2 text-[13px] font-medium cursor-pointer"
+                @click="handleStartCall(msg.content.includes('视频') ? 'video' : 'audio')"
+              >
+                <Video v-if="msg.content.includes('视频')" class="w-4 h-4 shrink-0" />
+                <Phone v-else class="w-4 h-4 shrink-0" />
+                <span>{{ msg.content.replace(/^[📞📹]\s*/, '') }}</span>
+              </div>
 
               <!-- 文本 / 链接 -->
               <div v-else class="whitespace-pre-wrap">{{ msg.content }}</div>

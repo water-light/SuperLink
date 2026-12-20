@@ -12,6 +12,7 @@ import {
 } from 'konsta/vue'
 import { History, Link2, Plus, QrCode, Radar, RefreshCw, Search } from 'lucide-vue-next'
 import type { PeerDevice, PeerFilterMode } from '@/types/superlink'
+import { useCallStore } from '@/stores/call'
 import { useClipboardStore } from '@/stores/clipboard'
 import { useDeviceStore } from '@/stores/device'
 import { useSettingsStore } from '@/stores/settings'
@@ -28,6 +29,7 @@ import ActiveTransferBanner from '@/components/transfer/ActiveTransferBanner.vue
 defineOptions({ name: 'PeerView' })
 
 const router = useRouter()
+const callStore = useCallStore()
 const deviceStore = useDeviceStore()
 const transferStore = useTransferStore()
 const clipboardStore = useClipboardStore()
@@ -88,6 +90,11 @@ function openPeerActions(peer: PeerDevice) {
 function handleOpenChat(peer: PeerDevice) {
   showPeerSheet.value = false
   router.push(`/chat/${encodeURIComponent(peer.id)}`)
+}
+
+function handleStartCall(peer: PeerDevice, type: 'audio' | 'video') {
+  showPeerSheet.value = false
+  void callStore.startCall(peer, type)
 }
 
 async function triggerFilePicker(peer: PeerDevice) {
@@ -371,6 +378,7 @@ function resetFilters() {
       :speed-result="selectedPeer ? (deviceStore.speedResultByPeer[selectedPeer.id] ?? null) : null"
       @close="showPeerSheet = false"
       @open-chat="handleOpenChat"
+      @start-call="handleStartCall"
       @send-file="triggerFilePicker"
       @send-clipboard="handleSendClipboard"
       @speed-test="handleSpeedTest"

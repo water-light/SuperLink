@@ -110,10 +110,83 @@ private final class NavTraceProxy: NSObject, WKNavigationDelegate {
     }
 }
 
+private final class UIDelegateProxy: NSObject, WKUIDelegate {
+    weak var target: WKUIDelegate?
+
+    init(target: WKUIDelegate?) {
+        self.target = target
+    }
+
+    @available(iOS 15.0, *)
+    func webView(
+        _ webView: WKWebView,
+        requestMediaCapturePermissionFor origin: WKSecurityOrigin,
+        initiatedByFrame frame: WKFrameInfo,
+        type: WKMediaCaptureType,
+        decisionHandler: @escaping (WKPermissionDecision) -> Void
+    ) {
+        if origin.`protocol`.lowercased() == "capacitor" && origin.host.lowercased() == "localhost" {
+            decisionHandler(.grant)
+        } else {
+            decisionHandler(.prompt)
+        }
+    }
+
+    func webView(
+        _ webView: WKWebView,
+        runJavaScriptAlertPanelWithMessage message: String,
+        initiatedByFrame frame: WKFrameInfo,
+        completionHandler: @escaping () -> Void
+    ) {
+        if let target = target, target.responds(to: #selector(WKUIDelegate.webView(_:runJavaScriptAlertPanelWithMessage:initiatedByFrame:completionHandler:))) {
+            target.webView?(webView, runJavaScriptAlertPanelWithMessage: message, initiatedByFrame: frame, completionHandler: completionHandler)
+        } else {
+            completionHandler()
+        }
+    }
+
+    func webView(
+        _ webView: WKWebView,
+        runJavaScriptConfirmPanelWithMessage message: String,
+        initiatedByFrame frame: WKFrameInfo,
+        completionHandler: @escaping (Bool) -> Void
+    ) {
+        if let target = target, target.responds(to: #selector(WKUIDelegate.webView(_:runJavaScriptConfirmPanelWithMessage:initiatedByFrame:completionHandler:))) {
+            target.webView?(webView, runJavaScriptConfirmPanelWithMessage: message, initiatedByFrame: frame, completionHandler: completionHandler)
+        } else {
+            completionHandler(false)
+        }
+    }
+
+    func webView(
+        _ webView: WKWebView,
+        runJavaScriptTextInputPanelWithPrompt prompt: String,
+        defaultText: String?,
+        initiatedByFrame frame: WKFrameInfo,
+        completionHandler: @escaping (String?) -> Void
+    ) {
+        if let target = target, target.responds(to: #selector(WKUIDelegate.webView(_:runJavaScriptTextInputPanelWithPrompt:defaultText:initiatedByFrame:completionHandler:))) {
+            target.webView?(webView, runJavaScriptTextInputPanelWithPrompt: prompt, defaultText: defaultText, initiatedByFrame: frame, completionHandler: completionHandler)
+        } else {
+            completionHandler(nil)
+        }
+    }
+
+    func webView(
+        _ webView: WKWebView,
+        createWebViewWith configuration: WKWebViewConfiguration,
+        for navigationAction: WKNavigationAction,
+        windowFeatures: WKWindowFeatures
+    ) -> WKWebView? {
+        return target?.webView?(webView, createWebViewWith: configuration, for: navigationAction, windowFeatures: windowFeatures)
+    }
+}
+
 public final class SuperLinkBridgeViewController: CAPBridgeViewController {
     private var didScheduleBootCheck = false
     private weak var diagContainer: UIView?
     private var navProxy: NavTraceProxy?
+    private var uiProxy: UIDelegateProxy?
 
     public static var adaptiveBackgroundColor: UIColor {
         UIColor { trait in
@@ -141,6 +214,9 @@ public final class SuperLinkBridgeViewController: CAPBridgeViewController {
             let proxy = NavTraceProxy(target: wv.navigationDelegate)
             navProxy = proxy
             wv.navigationDelegate = proxy
+            let uProxy = UIDelegateProxy(target: wv.uiDelegate)
+            uiProxy = uProxy
+            wv.uiDelegate = uProxy
         }
     }
 

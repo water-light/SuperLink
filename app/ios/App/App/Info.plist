@@ -63,9 +63,15 @@
 	<key>NSLocalNetworkUsageDescription</key>
 	<string>SuperLink 需要访问本地网络，用于发现同局域网设备并通过 QUIC 高速互传文件与剪贴板。</string>
 	<key>NSCameraUsageDescription</key>
-	<string>SuperLink 需要使用相机扫描对方的 P2P 连接二维码，以建立端到端加密直连。</string>
+	<string>SuperLink 需要使用相机扫描 P2P 连接二维码或进行端到端加密视频通话。</string>
+	<key>NSMicrophoneUsageDescription</key>
+	<string>SuperLink 需要使用麦克风进行局域网与 P2P 端到端加密语音和视频通话。</string>
 	<key>NSPhotoLibraryUsageDescription</key>
 	<string>SuperLink 需要访问相册，用于识别二维码图片或发送聊天图片与表情包。</string>
+	<key>UIBackgroundModes</key>
+	<array>
+		<string>audio</string>
+	</array>
 	<key>NSBonjourServices</key>
 	<array>
 		<string>_superlink._udp</string>

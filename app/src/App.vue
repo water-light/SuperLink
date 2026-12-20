@@ -9,6 +9,7 @@
     </router-view>
 
     <IncomingShareSheet />
+    <CallOverlay />
     <AppToast />
 
     <!-- 顶部新消息悬浮弹窗横幅（点击直达回复） -->
@@ -71,6 +72,7 @@ import { useShareStore } from '@/stores/share'
 import { useTransferStore } from '@/stores/transfer'
 import { useUiStore } from '@/stores/ui'
 import AppToast from '@/components/common/AppToast.vue'
+import CallOverlay from '@/components/call/CallOverlay.vue'
 import IncomingShareSheet from '@/components/share/IncomingShareSheet.vue'
 
 const chatStore = useChatStore()
