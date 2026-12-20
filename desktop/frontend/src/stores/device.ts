@@ -5,6 +5,7 @@ import * as SharelibService from '../../bindings/superlink_desktop/sharelibservi
 import * as AppEvents from '../../bindings/events'
 import type {
   MDNSDevice,
+  P2PConnectResult,
   QUICSpeedProgress,
   QUICSpeedResult,
 } from '../../bindings/share_lib/models'
@@ -18,6 +19,15 @@ import type {
 
 const LOCAL_DEVICE_KEY = 'superlink-desktop:local-device:v1'
 const TRUSTED_PEERS_KEY = 'superlink-desktop:trusted-peers:v1'
+
+export function formatHostPort(host: string, port: number): string {
+  const clean = (host || '').trim()
+  if (!clean) return `:${port}`
+  if (clean.includes(':') && !clean.startsWith('[')) {
+    return `[${clean}]:${port}`
+  }
+  return `${clean}:${port}`
+}
 
 function createShortId(prefix: string): string {
   const rand = Math.random().toString(36).slice(2, 8)
@@ -370,6 +380,51 @@ export const useDeviceStore = defineStore('device', () => {
     return created
   }
 
+  function addP2PPeer(res: P2PConnectResult): PeerDevice {
+    const cleanHost = (res.host || '').trim()
+    const port = res.port || 4433
+    const platform = normalizePlatform(res.platform)
+    const deviceType = normalizeFormFactor(undefined, platform)
+    const fpShort = res.certFp ? `${res.certFp.slice(0, 4)}-${res.certFp.slice(4, 8)}`.toUpperCase() : createFingerprint()
+    const now = Date.now()
+
+    const existing = peers.value.find(
+      (p) => (res.deviceId && p.id === res.deviceId) || (p.ip === cleanHost && p.port === port),
+    )
+    if (existing) {
+      existing.name = res.deviceName || existing.name
+      existing.ip = cleanHost || existing.ip
+      existing.port = port
+      existing.platform = platform
+      existing.deviceType = deviceType
+      existing.status = 'connected'
+      existing.latencyMs = Math.max(1, Math.round(res.rttMs || 1))
+      existing.fingerprint = fpShort
+      existing.lastSeen = now
+      existing.source = 'p2p'
+      return existing
+    }
+
+    const created: PeerDevice = {
+      id: res.deviceId || createShortId('p2p'),
+      name: res.deviceName || `P2P 节点 (${cleanHost})`,
+      deviceType,
+      platform,
+      ip: cleanHost,
+      port,
+      protocol: 'QUIC',
+      latencyMs: Math.max(1, Math.round(res.rttMs || 1)),
+      status: 'connected',
+      trusted: false,
+      pinned: false,
+      fingerprint: fpShort,
+      lastSeen: now,
+      source: 'p2p',
+    }
+    peers.value.unshift(created)
+    return created
+  }
+
   async function toggleConnect(peerId: string) {
     const target = peers.value.find((p) => p.id === peerId)
     if (!target) return
@@ -379,7 +434,7 @@ export const useDeviceStore = defineStore('device', () => {
     }
     target.status = 'connecting'
     try {
-      const res = await SharelibService.QUICPing(`${target.ip}:${target.port}`, 3500)
+      const res = await SharelibService.QUICPing(formatHostPort(target.ip, target.port), 3500)
       const cur = peers.value.find((p) => p.id === peerId)
       if (!cur) return
       cur.status = 'connected'
@@ -394,7 +449,7 @@ export const useDeviceStore = defineStore('device', () => {
   async function sendQuicMessage(peerId: string, message: string): Promise<string> {
     const target = peers.value.find((p) => p.id === peerId)
     if (!target) throw new Error('目标设备不存在')
-    const res = await SharelibService.QUICSendMessage(`${target.ip}:${target.port}`, message)
+    const res = await SharelibService.QUICSendMessage(formatHostPort(target.ip, target.port), message)
     target.status = 'connected'
     target.lastSeen = Date.now()
     return res.ack
@@ -410,10 +465,11 @@ export const useDeviceStore = defineStore('device', () => {
     if (!target) throw new Error('目标设备不存在')
     if (speedTesting.value) throw new Error('测速正在进行中')
 
+    const addr = formatHostPort(target.ip, target.port)
     speedTesting.value = true
     speedTargetPeerId.value = peerId
     speedProgress.value = {
-      target: `${target.ip}:${target.port}`,
+      target: addr,
       phase: 'ping',
       instantMbps: 0,
       instantMBps: 0,
@@ -427,7 +483,7 @@ export const useDeviceStore = defineStore('device', () => {
 
     try {
       const res = await SharelibService.QUICSpeedTest({
-        addr: `${target.ip}:${target.port}`,
+        addr,
         direction,
         durationMs,
         streams,
@@ -525,6 +581,7 @@ export const useDeviceStore = defineStore('device', () => {
     startScan,
     updateLocalDevice,
     addManualPeer,
+    addP2PPeer,
     toggleConnect,
     sendQuicMessage,
     runPeerSpeedTest,

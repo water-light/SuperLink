@@ -10,7 +10,7 @@ import {
   kSegmented,
   kSegmentedButton,
 } from 'konsta/vue'
-import { History, Link2, Plus, Radar, RefreshCw, Search } from 'lucide-vue-next'
+import { History, Link2, Plus, QrCode, Radar, RefreshCw, Search } from 'lucide-vue-next'
 import type { PeerDevice, PeerFilterMode } from '@/types/superlink'
 import { useClipboardStore } from '@/stores/clipboard'
 import { useDeviceStore } from '@/stores/device'
@@ -219,6 +219,15 @@ function resetFilters() {
     >
       <template #right>
         <div class="flex items-center space-x-2 pr-1">
+          <button
+            type="button"
+            aria-label="远程 P2P 二维码直连"
+            class="sl-navbar-btn"
+            @click="router.push('/p2p')"
+          >
+            <QrCode class="w-4 h-4" />
+          </button>
+
           <button
             type="button"
             aria-label="传输记录"

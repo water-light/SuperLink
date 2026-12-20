@@ -50,8 +50,9 @@ import type {
   PickedFileInfo,
 } from '../bindings/superlink_desktop/models'
 import DesktopChatPanel from './components/DesktopChatPanel.vue'
+import DesktopP2PPanel from './components/DesktopP2PPanel.vue'
 import { useChatStore } from './stores/chat'
-import { useDeviceStore } from './stores/device'
+import { formatHostPort, useDeviceStore } from './stores/device'
 import type {
   ClipboardItem,
   ClipboardItemType,
@@ -60,7 +61,7 @@ import type {
   PeerFilterMode,
 } from './types/superlink'
 
-type NavTab = 'peers' | 'chat' | 'transfers' | 'clipboard' | 'diagnostics'
+type NavTab = 'peers' | 'p2p' | 'chat' | 'transfers' | 'clipboard' | 'diagnostics'
 
 const deviceStore = useDeviceStore()
 const chatStore = useChatStore()
@@ -79,6 +80,11 @@ function selectTab(tab: NavTab) {
 function openPeerChat(peer: PeerDevice) {
   chatStore.openThread(peer.id)
   selectTab('chat')
+}
+
+function openPeerTransfers(peer: PeerDevice) {
+  transferTargetPeerId.value = peer.id
+  selectTab('transfers')
 }
 
 const toastMessage = ref('')
@@ -223,7 +229,7 @@ async function executeDesktopSendTask(task: DesktopTransferTask) {
 
 function enqueuePickedFilesToPeer(peer: PeerDevice, files: PickedFileInfo[]) {
   if (files.length === 0) return
-  const addr = `${peer.ip}:${peer.port}`
+  const addr = formatHostPort(peer.ip, peer.port)
   const now = Date.now()
   const created: DesktopTransferTask[] = files.map((f, i) => ({
     id: `tx_${now}_${i}_${Math.random().toString(36).slice(2, 6)}`,
@@ -541,7 +547,7 @@ async function sendClipboard(openUrlOnPeer = false, overrideText?: string, silen
     targets.map(async (target) => {
       try {
         await SharelibService.QUICSendClipboard({
-          addr: `${target.ip}:${target.port}`,
+          addr: formatHostPort(target.ip, target.port),
           senderId: local.id,
           senderName: local.name,
           content: payloadContent,
@@ -947,6 +953,18 @@ onUnmounted(() => {
           type="button"
           class="nav-item"
           draggable="false"
+          :class="{ active: activeTab === 'p2p' }"
+          @pointerdown.left="selectTab('p2p')"
+          @click="selectTab('p2p')"
+        >
+          <Globe :size="17" />
+          <span>远程 P2P 直连</span>
+        </button>
+
+        <button
+          type="button"
+          class="nav-item"
+          draggable="false"
           :class="{ active: activeTab === 'transfers' }"
           @pointerdown.left="selectTab('transfers')"
           @click="selectTab('transfers')"
@@ -1007,6 +1025,14 @@ onUnmounted(() => {
     <main ref="mainScrollRef" class="main" :class="{ 'is-chat-mode': activeTab === 'chat' }">
       <!-- Tab: 局域网聊天 -->
       <DesktopChatPanel v-if="activeTab === 'chat'" @toast="showToast" />
+
+      <!-- Tab: 远程 P2P 直连 -->
+      <DesktopP2PPanel
+        v-if="activeTab === 'p2p'"
+        @toast="showToast"
+        @open-chat="openPeerChat"
+        @open-files="openPeerTransfers"
+      />
 
       <!-- Tab 1: 附近设备 -->
       <section v-if="activeTab === 'peers'">

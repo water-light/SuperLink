@@ -68,6 +68,12 @@ const routes: RouteRecordRaw[] = [
     meta: { title: '聊天会话', isRootTab: false, keepAlive: false },
   },
   {
+    path: '/p2p',
+    name: 'P2PConnectView',
+    component: () => import('@/views/p2p/P2PConnectView.vue'),
+    meta: { title: '远程 P2P 直连', isRootTab: false, keepAlive: false },
+  },
+  {
     path: '/transfers',
     name: 'TransferHistoryView',
     component: () => import('@/views/transfer/TransferHistoryView.vue'),

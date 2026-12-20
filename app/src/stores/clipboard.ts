@@ -3,7 +3,7 @@ import { Capacitor, type PluginListenerHandle } from '@capacitor/core'
 import { defineStore } from 'pinia'
 import { Sharelib } from '@/plugins/sharelib'
 import type { ClipboardContentType, ClipboardEntry, PeerDevice } from '@/types/superlink'
-import { useDeviceStore } from '@/stores/device'
+import { formatHostPort, useDeviceStore } from '@/stores/device'
 import { useUiStore } from '@/stores/ui'
 import { createShortId, detectClipboardType } from '@/utils/format'
 
@@ -188,7 +188,7 @@ export const useClipboardStore = defineStore('clipboard', () => {
         targets.map(async (peer) => {
           try {
             await Sharelib.quicSendClipboard({
-              addr: `${peer.ip}:${peer.port}`,
+              addr: formatHostPort(peer.ip, peer.port),
               senderId: local.id,
               senderName: local.name,
               content: openUrl ? (extractFirstUrl(trimmed) ?? trimmed) : trimmed,
@@ -234,7 +234,7 @@ export const useClipboardStore = defineStore('clipboard', () => {
     const deviceStore = useDeviceStore()
     const local = deviceStore.localDevice
     const res = await Sharelib.quicSendFile({
-      addr: `${peer.ip}:${peer.port}`,
+      addr: formatHostPort(peer.ip, peer.port),
       filePath: file.localPath,
       mimeType: file.mimeType,
       senderId: local.id,

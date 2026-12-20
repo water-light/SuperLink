@@ -1040,3 +1040,77 @@ func (s *SharelibService) QUICSendChat(opts QUICSendChatOptions) (sharelib.QUICC
 func (s *SharelibService) BuildImagePreview(filePath string, mimeType string) string {
 	return buildImagePreviewDataURL(filePath, mimeType)
 }
+
+type P2PGatherOptions struct {
+	DeviceID   string `json:"deviceId"`
+	DeviceName string `json:"deviceName"`
+	Platform   string `json:"platform"`
+	TimeoutMs  int    `json:"timeoutMs"`
+}
+
+func (s *SharelibService) P2PCertFingerprint() string {
+	node := s.getOrCreateQUIC()
+	return node.CertFingerprint()
+}
+
+func (s *SharelibService) P2PGatherTicket(opts P2PGatherOptions) (sharelib.P2PGatherResult, error) {
+	node := s.getOrCreateQUIC()
+	raw, err := node.GatherP2PTicket(opts.DeviceID, opts.DeviceName, opts.Platform, opts.TimeoutMs)
+	if err != nil {
+		return sharelib.P2PGatherResult{}, err
+	}
+	var res sharelib.P2PGatherResult
+	if err := json.Unmarshal([]byte(raw), &res); err != nil {
+		return sharelib.P2PGatherResult{}, err
+	}
+	return res, nil
+}
+
+func (s *SharelibService) P2PStopKeepalive() bool {
+	s.mu.Lock()
+	node := s.quicNode
+	s.mu.Unlock()
+	if node != nil {
+		node.StopP2PKeepalive()
+	}
+	return true
+}
+
+func (s *SharelibService) P2PParseTicket(token string) (sharelib.P2PTicket, error) {
+	node := s.getOrCreateQUIC()
+	raw, err := node.ParseP2PTicket(token)
+	if err != nil {
+		return sharelib.P2PTicket{}, err
+	}
+	var t sharelib.P2PTicket
+	if err := json.Unmarshal([]byte(raw), &t); err != nil {
+		return sharelib.P2PTicket{}, err
+	}
+	return t, nil
+}
+
+func (s *SharelibService) P2PConnect(remoteToken string, timeoutMs int) (sharelib.P2PConnectResult, error) {
+	node := s.getOrCreateQUIC()
+	raw, err := node.ConnectP2P(remoteToken, timeoutMs)
+	if err != nil {
+		return sharelib.P2PConnectResult{}, err
+	}
+	var res sharelib.P2PConnectResult
+	if err := json.Unmarshal([]byte(raw), &res); err != nil {
+		return sharelib.P2PConnectResult{}, err
+	}
+	return res, nil
+}
+
+func (s *SharelibService) P2PPunch(remoteToken string, durationMs int) (sharelib.P2PConnectResult, error) {
+	node := s.getOrCreateQUIC()
+	raw, err := node.PunchP2P(remoteToken, durationMs)
+	if err != nil {
+		return sharelib.P2PConnectResult{}, err
+	}
+	var res sharelib.P2PConnectResult
+	if err := json.Unmarshal([]byte(raw), &res); err != nil {
+		return sharelib.P2PConnectResult{}, err
+	}
+	return res, nil
+}

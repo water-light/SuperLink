@@ -6,7 +6,7 @@ export {
     SharelibService
 };
 
-export type {
+export {
     DesktopClipboardEvent,
     DesktopFileEvent,
     EchoResult,
@@ -17,6 +17,7 @@ export type {
     MDNSStartOptions,
     MDNSStatusResult,
     MDNSUpdateConfigOptions,
+    P2PGatherOptions,
     PickedFileInfo,
     QUICIncomingMessage,
     QUICMessageResult,

@@ -5,9 +5,12 @@ import (
 	"crypto/ecdsa"
 	"crypto/elliptic"
 	"crypto/rand"
+	"crypto/sha256"
+	"crypto/subtle"
 	"crypto/tls"
 	"crypto/x509"
 	"crypto/x509/pkix"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -172,12 +175,21 @@ type QUICNode struct {
 	listener   QUICListener
 	receiveDir string
 
-	serverUDP      *net.UDPConn
-	serverListener *quic.Listener
-	serverCtx      context.Context
-	serverCancel   context.CancelFunc
-	serverPort     int
-	serverRunning  bool
+	serverUDP       *net.UDPConn
+	serverDemux     *p2pPacketConn
+	serverTransport *quic.Transport
+	serverListener  *quic.Listener
+	serverCtx       context.Context
+	serverCancel    context.CancelFunc
+	serverPort      int
+	serverRunning   bool
+
+	certTLS         *tls.Config
+	certFingerprint string
+
+	p2pKeepaliveStop   chan struct{}
+	upnpMapping        *upnpPortMapping
+	pinnedFingerprints map[string]string
 
 	conns           map[string]*quic.Conn
 	activeCancels   map[string]context.CancelFunc
@@ -187,9 +199,10 @@ type QUICNode struct {
 // NewQUICNode creates a new QUICNode instance.
 func NewQUICNode() *QUICNode {
 	return &QUICNode{
-		conns:           make(map[string]*quic.Conn),
-		activeCancels:   make(map[string]context.CancelFunc),
-		inboundSessions: make(map[string]*inboundFileSession),
+		pinnedFingerprints: make(map[string]string),
+		conns:              make(map[string]*quic.Conn),
+		activeCancels:      make(map[string]context.CancelFunc),
+		inboundSessions:    make(map[string]*inboundFileSession),
 	}
 }
 
@@ -236,14 +249,14 @@ func highPerfQUICConfig() *quic.Config {
 	}
 }
 
-func generateSelfSignedTLSConfig() (*tls.Config, error) {
+func generateSelfSignedTLSConfig() (*tls.Config, string, error) {
 	priv, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
 	if err != nil {
-		return nil, err
+		return nil, "", err
 	}
 	serial, err := rand.Int(rand.Reader, new(big.Int).Lsh(big.NewInt(1), 62))
 	if err != nil {
-		return nil, err
+		return nil, "", err
 	}
 	tmpl := &x509.Certificate{
 		SerialNumber: serial,
@@ -258,8 +271,11 @@ func generateSelfSignedTLSConfig() (*tls.Config, error) {
 	}
 	der, err := x509.CreateCertificate(rand.Reader, tmpl, tmpl, &priv.PublicKey, priv)
 	if err != nil {
-		return nil, err
+		return nil, "", err
 	}
+	sum := sha256.Sum256(der)
+	fp := hex.EncodeToString(sum[:])
+
 	cert := tls.Certificate{
 		Certificate: [][]byte{der},
 		PrivateKey:  priv,
@@ -268,15 +284,58 @@ func generateSelfSignedTLSConfig() (*tls.Config, error) {
 		Certificates: []tls.Certificate{cert},
 		NextProtos:   []string{quicALPN},
 		MinVersion:   tls.VersionTLS13,
-	}, nil
+	}, fp, nil
+}
+
+func (n *QUICNode) ensureCertLocked() (*tls.Config, string, error) {
+	if n.certTLS != nil && n.certFingerprint != "" {
+		return n.certTLS, n.certFingerprint, nil
+	}
+	cfg, fp, err := generateSelfSignedTLSConfig()
+	if err != nil {
+		return nil, "", err
+	}
+	n.certTLS = cfg
+	n.certFingerprint = fp
+	return cfg, fp, nil
+}
+
+// CertFingerprint returns the 64-char lowercase SHA-256 hex fingerprint of this node's TLS certificate.
+func (n *QUICNode) CertFingerprint() string {
+	n.mu.Lock()
+	defer n.mu.Unlock()
+	_, fp, err := n.ensureCertLocked()
+	if err != nil {
+		return ""
+	}
+	return fp
 }
 
 func clientTLSConfig() *tls.Config {
-	return &tls.Config{
-		InsecureSkipVerify: true, // LAN peer-to-peer ephemeral self-signed certs
+	return clientTLSConfigWithPin("")
+}
+
+func clientTLSConfigWithPin(expectedFP string) *tls.Config {
+	want := strings.ToLower(strings.TrimSpace(expectedFP))
+	cfg := &tls.Config{
+		InsecureSkipVerify: true, // Peer-to-peer self-signed certs; verified via SHA-256 pinning for P2P
 		NextProtos:         []string{quicALPN},
 		MinVersion:         tls.VersionTLS13,
 	}
+	if want != "" {
+		cfg.VerifyPeerCertificate = func(rawCerts [][]byte, _ [][]*x509.Certificate) error {
+			if len(rawCerts) == 0 {
+				return errors.New("peer presented no TLS certificate")
+			}
+			sum := sha256.Sum256(rawCerts[0])
+			got := hex.EncodeToString(sum[:])
+			if subtle.ConstantTimeCompare([]byte(got), []byte(want)) != 1 {
+				return fmt.Errorf("TLS certificate fingerprint mismatch: got %s, expected %s", got[:16], want[:16])
+			}
+			return nil
+		}
+	}
+	return cfg
 }
 
 func tuneUDPBuffers(conn *net.UDPConn) {
@@ -306,21 +365,42 @@ func (n *QUICNode) StartServer(port int) (int, error) {
 		n.mu.Lock()
 	}
 
-	tlsConf, err := generateSelfSignedTLSConfig()
+	tlsConf, _, err := n.ensureCertLocked()
 	if err != nil {
 		n.mu.Unlock()
 		return 0, err
 	}
 
-	udpConn, err := net.ListenUDP("udp4", &net.UDPAddr{IP: net.IPv4zero, Port: port})
+	// On Windows, binding dual-stack [::]:port can silently succeed even if another
+	// process already owns 0.0.0.0:port (causing IPv4 replies to go to the other process).
+	// Verify IPv4 port availability first when an explicit non-zero port is requested.
+	if port > 0 {
+		probeV4, probeErr := net.ListenUDP("udp4", &net.UDPAddr{IP: net.IPv4zero, Port: port})
+		if probeErr != nil {
+			n.mu.Unlock()
+			return 0, fmt.Errorf("udp4 port %d already in use: %w", port, probeErr)
+		}
+		_ = probeV4.Close()
+	}
+
+	// Prefer dual-stack UDP socket ([::]:port, IPV6_V6ONLY=0) so the same local port
+	// serves LAN IPv4, public IPv6, STUN, UPnP, and UDP hole-punching simultaneously.
+	udpConn, err := net.ListenUDP("udp", &net.UDPAddr{Port: port})
 	if err != nil {
-		n.mu.Unlock()
-		return 0, fmt.Errorf("listen udp4 :%d failed: %w", port, err)
+		udpConn, err = net.ListenUDP("udp4", &net.UDPAddr{IP: net.IPv4zero, Port: port})
+		if err != nil {
+			n.mu.Unlock()
+			return 0, fmt.Errorf("listen udp :%d failed: %w", port, err)
+		}
 	}
 	tuneUDPBuffers(udpConn)
 
-	ql, err := quic.Listen(udpConn, tlsConf, highPerfQUICConfig())
+	demux := newP2PPacketConn(udpConn)
+	tr := &quic.Transport{Conn: demux}
+
+	ql, err := tr.Listen(tlsConf, highPerfQUICConfig())
 	if err != nil {
+		_ = tr.Close()
 		_ = udpConn.Close()
 		n.mu.Unlock()
 		return 0, fmt.Errorf("quic.Listen failed: %w", err)
@@ -330,6 +410,8 @@ func (n *QUICNode) StartServer(port int) (int, error) {
 	actualPort := udpConn.LocalAddr().(*net.UDPAddr).Port
 
 	n.serverUDP = udpConn
+	n.serverDemux = demux
+	n.serverTransport = tr
 	n.serverListener = ql
 	n.serverCtx = ctx
 	n.serverCancel = cancel
@@ -343,6 +425,9 @@ func (n *QUICNode) StartServer(port int) (int, error) {
 
 // StopServer stops the QUIC server if running.
 func (n *QUICNode) StopServer() {
+	n.StopP2PKeepalive()
+	n.cleanupUPnPMapping()
+
 	n.mu.Lock()
 	if !n.serverRunning {
 		n.mu.Unlock()
@@ -350,9 +435,12 @@ func (n *QUICNode) StopServer() {
 	}
 	cancel := n.serverCancel
 	ql := n.serverListener
+	tr := n.serverTransport
 	udp := n.serverUDP
 	n.serverCancel = nil
 	n.serverListener = nil
+	n.serverTransport = nil
+	n.serverDemux = nil
 	n.serverUDP = nil
 	n.serverPort = 0
 	n.serverRunning = false
@@ -363,6 +451,9 @@ func (n *QUICNode) StopServer() {
 	}
 	if ql != nil {
 		_ = ql.Close()
+	}
+	if tr != nil {
+		_ = tr.Close()
 	}
 	if udp != nil {
 		_ = udp.Close()
@@ -395,11 +486,30 @@ func (n *QUICNode) acceptLoop(ctx context.Context, ql *quic.Listener) {
 		}
 		remote := conn.RemoteAddr().String()
 		n.mu.Lock()
+		// Register inbound connection in pool so replies back through NAT reuse this
+		// already-open bidirectional QUIC connection without needing a reverse dial.
+		if existing, ok := n.conns[remote]; !ok {
+			n.conns[remote] = conn
+		} else {
+			select {
+			case <-existing.Context().Done():
+				n.conns[remote] = conn
+			default:
+			}
+		}
 		l := n.listener
 		n.mu.Unlock()
 		if l != nil {
 			l.OnPeerConnected(remote)
 		}
+		go func(c *quic.Conn, rem string) {
+			<-c.Context().Done()
+			n.mu.Lock()
+			if cur, ok := n.conns[rem]; ok && cur == c {
+				delete(n.conns, rem)
+			}
+			n.mu.Unlock()
+		}(conn, remote)
 		go n.handleIncomingConn(ctx, conn)
 	}
 }
@@ -657,47 +767,97 @@ func (n *QUICNode) getOrDialConn(ctx context.Context, addr string) (*quic.Conn, 
 			return existing, nil
 		}
 	}
+	sharedTr := n.serverTransport
+	pinnedFP := n.pinnedFingerprints[target]
 	n.mu.Unlock()
 
-	udpConn, err := net.ListenUDP("udp4", &net.UDPAddr{IP: net.IPv4zero, Port: 0})
+	remoteUDP, err := net.ResolveUDPAddr("udp", target)
 	if err != nil {
-		return nil, err
-	}
-	tuneUDPBuffers(udpConn)
-
-	remoteUDP, err := net.ResolveUDPAddr("udp4", target)
-	if err != nil {
-		_ = udpConn.Close()
 		return nil, fmt.Errorf("resolve %s failed: %w", target, err)
 	}
 
-	tr := &quic.Transport{Conn: udpConn}
-	conn, err := tr.Dial(ctx, remoteUDP, clientTLSConfig(), highPerfQUICConfig())
-	if err != nil {
-		_ = tr.Close()
-		_ = udpConn.Close()
+	tlsConf := clientTLSConfigWithPin(pinnedFP)
+	var (
+		conn       *quic.Conn
+		ownedTr    *quic.Transport
+		ownedUDP   *net.UDPConn
+		dialTarget = remoteUDP
+	)
+
+	if sharedTr != nil {
+		conn, err = sharedTr.Dial(ctx, dialTarget, tlsConf, highPerfQUICConfig())
+	}
+	// If no server transport is running or the server socket family doesn't match the target
+	// (e.g. IPv4-only fallback server dialing IPv6), open an ephemeral socket.
+	if sharedTr == nil || (err != nil && isAddrFamilyMismatch(err)) {
+		network := "udp4"
+		var localAddr *net.UDPAddr
+		if remoteUDP.IP != nil && remoteUDP.IP.To4() == nil {
+			network = "udp6"
+			localAddr = &net.UDPAddr{IP: net.IPv6unspecified, Port: 0}
+		} else {
+			localAddr = &net.UDPAddr{IP: net.IPv4zero, Port: 0}
+		}
+		udpConn, uErr := net.ListenUDP(network, localAddr)
+		if uErr != nil {
+			if err != nil {
+				return nil, fmt.Errorf("quic dial %s failed: %w", target, err)
+			}
+			return nil, uErr
+		}
+		tuneUDPBuffers(udpConn)
+		tr := &quic.Transport{Conn: udpConn}
+		conn, err = tr.Dial(ctx, dialTarget, tlsConf, highPerfQUICConfig())
+		if err != nil {
+			_ = tr.Close()
+			_ = udpConn.Close()
+			return nil, fmt.Errorf("quic dial %s failed: %w", target, err)
+		}
+		ownedTr = tr
+		ownedUDP = udpConn
+	} else if err != nil {
 		return nil, fmt.Errorf("quic dial %s failed: %w", target, err)
 	}
 
+	n.registerOutboundConn(target, conn, ownedTr, ownedUDP)
+	return conn, nil
+}
+
+func (n *QUICNode) registerOutboundConn(target string, conn *quic.Conn, ownedTr *quic.Transport, ownedUDP *net.UDPConn) {
 	n.mu.Lock()
-	if old, ok := n.conns[target]; ok {
+	if old, ok := n.conns[target]; ok && old != conn {
 		_ = old.CloseWithError(0, "replaced")
 	}
 	n.conns[target] = conn
 	n.mu.Unlock()
 
+	// Accept reverse streams initiated by the peer on this bidirectional QUIC connection.
+	go n.handleIncomingConn(conn.Context(), conn)
+
 	go func() {
 		<-conn.Context().Done()
-		_ = tr.Close()
-		_ = udpConn.Close()
+		if ownedTr != nil {
+			_ = ownedTr.Close()
+		}
+		if ownedUDP != nil {
+			_ = ownedUDP.Close()
+		}
 		n.mu.Lock()
 		if cur, ok := n.conns[target]; ok && cur == conn {
 			delete(n.conns, target)
 		}
 		n.mu.Unlock()
 	}()
+}
 
-	return conn, nil
+func isAddrFamilyMismatch(err error) bool {
+	if err == nil {
+		return false
+	}
+	msg := strings.ToLower(err.Error())
+	return strings.Contains(msg, "address family") ||
+		strings.Contains(msg, "incompatible") ||
+		strings.Contains(msg, "invalid argument")
 }
 
 func (n *QUICNode) openStreamWithRetry(ctx context.Context, addr string) (*quic.Stream, *quic.Conn, error) {

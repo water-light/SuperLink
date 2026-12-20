@@ -14,7 +14,7 @@ import type {
   DevicePlatform,
   PeerDevice,
 } from '@/types/superlink'
-import { useDeviceStore } from '@/stores/device'
+import { formatHostPort, useDeviceStore } from '@/stores/device'
 import { useUiStore } from '@/stores/ui'
 
 const STORAGE_KEY = 'superlink-app:chat:v1'
@@ -152,7 +152,7 @@ export const useChatStore = defineStore('chat', () => {
       const meta = metaByPeer.value[peer.id]
       map.set(peer.id, {
         peer,
-        lastMessage: last ? formatPreview(last) : meta?.lastMessage || `${peer.ip}:${peer.port}`,
+        lastMessage: last ? formatPreview(last) : meta?.lastMessage || formatHostPort(peer.ip, peer.port),
         lastAt: last?.createdAt ?? meta?.lastAt ?? 0,
         unread: unreadByPeer.value[peer.id] ?? 0,
       })
@@ -298,7 +298,7 @@ export const useChatStore = defineStore('chat', () => {
 
     try {
       await Sharelib.quicSendChat({
-        addr: `${peer.ip}:${peer.port}`,
+        addr: formatHostPort(peer.ip, peer.port),
         msgId,
         senderId: local.id,
         senderName: local.name,
@@ -322,7 +322,7 @@ export const useChatStore = defineStore('chat', () => {
     try {
       if ((msg.type === 'image' || msg.type === 'file') && msg.sourceUri) {
         await Sharelib.quicSendUri({
-          addr: `${peer.ip}:${peer.port}`,
+          addr: formatHostPort(peer.ip, peer.port),
           uri: msg.sourceUri,
           transferId: msg.transferId || msg.id,
           fileName: msg.fileName || msg.content,
@@ -334,7 +334,7 @@ export const useChatStore = defineStore('chat', () => {
         })
       } else {
         await Sharelib.quicSendChat({
-          addr: `${peer.ip}:${peer.port}`,
+          addr: formatHostPort(peer.ip, peer.port),
           msgId: msg.id,
           senderId: local.id,
           senderName: local.name,
@@ -361,7 +361,7 @@ export const useChatStore = defineStore('chat', () => {
     if (picked.length === 0) return
 
     const local = deviceStore.localDevice
-    const addr = `${peer.ip}:${peer.port}`
+    const addr = formatHostPort(peer.ip, peer.port)
 
     for (let i = 0; i < picked.length; i++) {
       const file = picked[i]!

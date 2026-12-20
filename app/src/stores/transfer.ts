@@ -7,7 +7,7 @@ import {
   type QUICTransferProgressEvent,
 } from '@/plugins/sharelib'
 import type { PeerDevice, TransferTask } from '@/types/superlink'
-import { useDeviceStore } from '@/stores/device'
+import { formatHostPort, useDeviceStore } from '@/stores/device'
 import { useUiStore } from '@/stores/ui'
 import { createShortId } from '@/utils/format'
 
@@ -240,7 +240,7 @@ export const useTransferStore = defineStore('transfer', () => {
     syncToClipboard = false,
   ): TransferTask[] {
     const now = Date.now()
-    const addr = `${peer.ip}:${peer.port}`
+    const addr = formatHostPort(peer.ip, peer.port)
     const created: TransferTask[] = files.map((file, index) => ({
       id: createShortId(`tx${index}`),
       peerId: peer.id,
@@ -270,7 +270,7 @@ export const useTransferStore = defineStore('transfer', () => {
     syncToClipboard = false,
   ): TransferTask[] {
     const now = Date.now()
-    const addr = `${peer.ip}:${peer.port}`
+    const addr = formatHostPort(peer.ip, peer.port)
     const created: TransferTask[] = files.map((file, index) => ({
       id: createShortId(`tx${index}`),
       peerId: peer.id,

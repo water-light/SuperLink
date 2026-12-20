@@ -4,7 +4,7 @@ export type DeviceFormFactor = 'phone' | 'tablet' | 'laptop' | 'desktop'
 
 export type PeerStatus = 'online' | 'connecting' | 'connected' | 'offline'
 
-export type PeerSource = 'mdns' | 'manual' | 'history'
+export type PeerSource = 'mdns' | 'manual' | 'p2p' | 'history'
 
 export interface PeerDevice {
   id: string

@@ -10,7 +10,7 @@ import type {
   DevicePlatform,
   PeerDevice,
 } from '../types/superlink'
-import { useDeviceStore } from './device'
+import { formatHostPort, useDeviceStore } from './device'
 
 const STORAGE_KEY = 'superlink-desktop:chat:v1'
 const MAX_MSGS_PER_PEER = 200
@@ -157,7 +157,7 @@ export const useChatStore = defineStore('desktop-chat', () => {
         peer,
         lastMessage: last
           ? formatPreviewLine(last)
-          : meta?.lastMessage || `${peer.ip}:${peer.port}`,
+          : meta?.lastMessage || formatHostPort(peer.ip, peer.port),
         lastAt: last?.createdAt ?? meta?.lastAt ?? 0,
         unread: unreadByPeer.value[peer.id] ?? 0,
       })
@@ -307,7 +307,7 @@ export const useChatStore = defineStore('desktop-chat', () => {
 
     try {
       await SharelibService.QUICSendChat({
-        addr: `${peer.ip}:${peer.port}`,
+        addr: formatHostPort(peer.ip, peer.port),
         msgId,
         senderId: local.id,
         senderName: local.name,
@@ -337,7 +337,7 @@ export const useChatStore = defineStore('desktop-chat', () => {
       updateMessageStatus(peer.id, msg.id, 'sending')
       try {
         await SharelibService.QUICSendFile({
-          addr: `${peer.ip}:${peer.port}`,
+          addr: formatHostPort(peer.ip, peer.port),
           transferId: msg.transferId || msg.id,
           filePath: msg.sourcePath,
           mimeType: msg.mimeType || 'application/octet-stream',
@@ -361,7 +361,7 @@ export const useChatStore = defineStore('desktop-chat', () => {
     updateMessageStatus(peer.id, msg.id, 'sending')
     try {
       await SharelibService.QUICSendChat({
-        addr: `${peer.ip}:${peer.port}`,
+        addr: formatHostPort(peer.ip, peer.port),
         msgId: msg.id,
         senderId: local.id,
         senderName: local.name,
@@ -388,7 +388,7 @@ export const useChatStore = defineStore('desktop-chat', () => {
     syncToClipboard = false,
   ) {
     const local = deviceStore.localDevice
-    const addr = `${peer.ip}:${peer.port}`
+    const addr = formatHostPort(peer.ip, peer.port)
 
     for (let i = 0; i < files.length; i++) {
       const f = files[i]

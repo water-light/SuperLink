@@ -192,6 +192,57 @@ export interface QUICChatSendResult {
   receivedAtMs: number
 }
 
+export interface P2PCandidate {
+  t: 'lan' | 'ipv6' | 'upnp' | 'stun' | string
+  a: string
+  p: number
+}
+
+export interface P2PTicket {
+  v: number
+  id: string
+  name: string
+  pf: string
+  fp: string
+  nat: string
+  port: number
+  ts: number
+  c: P2PCandidate[]
+}
+
+export interface P2PGatherResult {
+  token: string
+  ticket: P2PTicket
+  localPort: number
+  natType: string
+  hasIpv6: boolean
+  hasUpnp: boolean
+  hasStun: boolean
+  upnpExternal?: string
+  stunMapped?: string[]
+  publicIpv6Addrs?: string[]
+  lanAddrs?: string[]
+  keepaliveActive: boolean
+  elapsedMs: number
+}
+
+export interface P2PConnectResult {
+  ok: boolean
+  deviceId: string
+  deviceName: string
+  platform: string
+  certFp: string
+  natType: string
+  remoteAddr: string
+  host: string
+  port: number
+  candidateType: string
+  rttMs: number
+  triedCount: number
+  needsPunch?: boolean
+  error?: string
+}
+
 export interface SystemClipboardChangedEvent {
   text: string
 }
@@ -301,6 +352,17 @@ export interface SharelibPlugin {
     durationMs?: number
     streams?: number
   }): Promise<QUICSpeedResult>
+
+  p2pGatherTicket(options?: {
+    deviceId?: string
+    deviceName?: string
+    platform?: string
+    timeoutMs?: number
+  }): Promise<P2PGatherResult>
+  p2pStopKeepalive(): Promise<{ ok: boolean }>
+  p2pParseTicket(options: { token: string }): Promise<P2PTicket>
+  p2pConnect(options: { remoteToken: string; timeoutMs?: number }): Promise<P2PConnectResult>
+  p2pPunch(options: { remoteToken: string; durationMs?: number }): Promise<P2PConnectResult>
 
   addListener(
     eventName: 'message',

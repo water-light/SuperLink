@@ -4,6 +4,7 @@ import { defineStore } from 'pinia'
 import {
   Sharelib,
   type MDNSDevicePayload,
+  type P2PConnectResult,
   type QUICSpeedProgressEvent,
   type QUICSpeedResult,
 } from '@/plugins/sharelib'
@@ -15,6 +16,15 @@ import type {
   PeerFilterMode,
 } from '@/types/superlink'
 import { createShortId } from '@/utils/format'
+
+export function formatHostPort(host: string, port: number): string {
+  const clean = (host || '').trim()
+  if (!clean) return `:${port}`
+  if (clean.includes(':') && !clean.startsWith('[')) {
+    return `[${clean}]:${port}`
+  }
+  return `${clean}:${port}`
+}
 
 const LOCAL_DEVICE_KEY = 'superlink:local-device:v1'
 const TRUSTED_PEERS_KEY = 'superlink:trusted-peers:v1'
@@ -524,7 +534,7 @@ export const useDeviceStore = defineStore('device', () => {
     if (Capacitor.isNativePlatform()) {
       try {
         const res = await Sharelib.quicPing({
-          addr: `${target.ip}:${target.port}`,
+          addr: formatHostPort(target.ip, target.port),
           timeoutMs: 3500,
         })
         const current = peers.value.find((p) => p.id === peerId)
@@ -557,7 +567,7 @@ export const useDeviceStore = defineStore('device', () => {
       return `ACK: ${text}`
     }
     const res = await Sharelib.quicSendMessage({
-      addr: `${target.ip}:${target.port}`,
+      addr: formatHostPort(target.ip, target.port),
       message: text,
     })
     target.status = 'connected'
@@ -583,7 +593,7 @@ export const useDeviceStore = defineStore('device', () => {
     speedTesting.value = true
     speedTargetPeerId.value = peerId
     speedProgress.value = {
-      target: `${target.ip}:${target.port}`,
+      target: formatHostPort(target.ip, target.port),
       phase: 'ping',
       instantMbps: 0,
       instantMBps: 0,
@@ -597,7 +607,7 @@ export const useDeviceStore = defineStore('device', () => {
 
     try {
       const result = await Sharelib.quicSpeedTest({
-        addr: `${target.ip}:${target.port}`,
+        addr: formatHostPort(target.ip, target.port),
         direction,
         durationMs,
         streams,
@@ -649,6 +659,53 @@ export const useDeviceStore = defineStore('device', () => {
       fingerprint: createFingerprint(),
       lastSeen: now,
       source: 'manual',
+    }
+    peers.value.unshift(created)
+    return created
+  }
+
+  function addP2PPeer(res: P2PConnectResult): PeerDevice {
+    const cleanHost = (res.host || '').trim()
+    const port = res.port || 4433
+    const platform = normalizePlatform(res.platform)
+    const deviceType = normalizeFormFactor(undefined, platform)
+    const fpShort = res.certFp
+      ? `${res.certFp.slice(0, 4)}-${res.certFp.slice(4, 8)}`.toUpperCase()
+      : createFingerprint()
+    const now = Date.now()
+
+    const existing = peers.value.find(
+      (p) => (res.deviceId && p.id === res.deviceId) || (p.ip === cleanHost && p.port === port),
+    )
+    if (existing) {
+      existing.name = res.deviceName || existing.name
+      existing.ip = cleanHost || existing.ip
+      existing.port = port
+      existing.platform = platform
+      existing.deviceType = deviceType
+      existing.status = 'connected'
+      existing.latencyMs = Math.max(1, Math.round(res.rttMs || 1))
+      existing.fingerprint = fpShort
+      existing.lastSeen = now
+      existing.source = 'p2p'
+      return existing
+    }
+
+    const created: PeerDevice = {
+      id: res.deviceId || createShortId('p2p'),
+      name: res.deviceName || `P2P 节点 (${cleanHost})`,
+      deviceType,
+      platform,
+      ip: cleanHost,
+      port,
+      protocol: 'QUIC',
+      latencyMs: Math.max(1, Math.round(res.rttMs || 1)),
+      status: 'connected',
+      trusted: false,
+      pinned: false,
+      fingerprint: fpShort,
+      lastSeen: now,
+      source: 'p2p',
     }
     peers.value.unshift(created)
     return created
@@ -738,6 +795,7 @@ export const useDeviceStore = defineStore('device', () => {
     sendQuicText,
     runPeerSpeedTest,
     addManualPeer,
+    addP2PPeer,
     toggleTrust,
     togglePin,
     removePeer,

@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { useRouter } from 'vue-router'
 import { kNavbar, kPage } from 'konsta/vue'
-import { MessageSquare, Radar } from 'lucide-vue-next'
+import { Globe, MessageSquare, Radar } from 'lucide-vue-next'
 import { useChatStore } from '@/stores/chat'
 import { useDeviceStore } from '@/stores/device'
 import { useUiStore } from '@/stores/ui'
@@ -41,9 +41,19 @@ function scanNow() {
       bg-class="bg-[#f4f6fb]/80 dark:bg-[#0b0d12]/80 backdrop-blur-xl"
     >
       <template #right>
-        <button type="button" aria-label="刷新设备" class="sl-navbar-btn" @click="scanNow">
-          <Radar class="w-4 h-4" />
-        </button>
+        <div class="flex items-center space-x-2 pr-1">
+          <button
+            type="button"
+            aria-label="远程 P2P 直连"
+            class="sl-navbar-btn"
+            @click="router.push('/p2p')"
+          >
+            <Globe class="w-4 h-4" />
+          </button>
+          <button type="button" aria-label="刷新设备" class="sl-navbar-btn" @click="scanNow">
+            <Radar class="w-4 h-4" />
+          </button>
+        </div>
       </template>
     </k-navbar>
 

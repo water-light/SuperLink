@@ -6,4 +6,38 @@
 // @ts-ignore: Unused imports
 import { Create as $Create } from "@wailsio/runtime";
 
-Object.freeze($Create.Events);
+// eslint-disable-next-line @typescript-eslint/ban-ts-comment
+// @ts-ignore: Unused imports
+import * as sharelib$0 from "../../../../../share_lib/models.js";
+// eslint-disable-next-line @typescript-eslint/ban-ts-comment
+// @ts-ignore: Unused imports
+import * as main$0 from "../../../../../superlink_desktop/models.js";
+
+function configure() {
+    Object.freeze(Object.assign($Create.Events, {
+        "chat:received": $$createType0,
+        "clipboard:file-received": $$createType1,
+        "clipboard:received": $$createType2,
+        "files:dropped": $$createType3,
+        "mdns:device-found": $$createType4,
+        "mdns:error": $$createType5,
+        "quic:error": $$createType5,
+        "quic:message": $$createType6,
+        "quic:speed-progress": $$createType7,
+        "quic:transfer-progress": $$createType8,
+        "sharelib:error": $$createType5,
+    }));
+}
+
+// Private type creation functions
+const $$createType0 = sharelib$0.QUICChatEvent.createFrom;
+const $$createType1 = main$0.DesktopFileEvent.createFrom;
+const $$createType2 = main$0.DesktopClipboardEvent.createFrom;
+const $$createType3 = $Create.Array($Create.Any);
+const $$createType4 = sharelib$0.MDNSDevice.createFrom;
+const $$createType5 = main$0.SharelibErrorEvent.createFrom;
+const $$createType6 = main$0.QUICIncomingMessage.createFrom;
+const $$createType7 = sharelib$0.QUICSpeedProgress.createFrom;
+const $$createType8 = sharelib$0.QUICTransferProgress.createFrom;
+
+configure();

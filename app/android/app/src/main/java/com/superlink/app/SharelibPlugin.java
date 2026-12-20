@@ -761,6 +761,100 @@ public class SharelibPlugin extends Plugin {
     }
 
     @PluginMethod
+    public void p2pGatherTicket(PluginCall call) {
+        final String deviceId = call.getString("deviceId", "");
+        final String deviceName = call.getString("deviceName", Build.MODEL != null ? Build.MODEL : "Android");
+        final String platform = call.getString("platform", "android");
+        final int timeoutMs = call.getInt("timeoutMs", 3500);
+        executor.execute(() -> {
+            try {
+                QUICNode node = getOrCreateQUICNode();
+                String resJSON = node.gatherP2PTicket(
+                    deviceId != null ? deviceId : "",
+                    deviceName != null ? deviceName : "Android",
+                    platform != null ? platform : "android",
+                    timeoutMs
+                );
+                call.resolve(new JSObject(resJSON));
+            } catch (Throwable t) {
+                call.reject("生成 P2P 连接码失败: " + t.getMessage(), t instanceof Exception ? (Exception) t : null);
+            }
+        });
+    }
+
+    @PluginMethod
+    public void p2pStopKeepalive(PluginCall call) {
+        executor.execute(() -> {
+            QUICNode node;
+            synchronized (quicLock) {
+                node = quicNode;
+            }
+            if (node != null) {
+                node.stopP2PKeepalive();
+            }
+            JSObject ret = new JSObject();
+            ret.put("ok", true);
+            call.resolve(ret);
+        });
+    }
+
+    @PluginMethod
+    public void p2pParseTicket(PluginCall call) {
+        final String token = call.getString("token", "");
+        if (token == null || token.trim().isEmpty()) {
+            call.reject("连接码不能为空");
+            return;
+        }
+        executor.execute(() -> {
+            try {
+                QUICNode node = getOrCreateQUICNode();
+                String resJSON = node.parseP2PTicket(token.trim());
+                call.resolve(new JSObject(resJSON));
+            } catch (Throwable t) {
+                call.reject("连接码格式无效: " + t.getMessage(), t instanceof Exception ? (Exception) t : null);
+            }
+        });
+    }
+
+    @PluginMethod
+    public void p2pConnect(PluginCall call) {
+        final String remoteToken = call.getString("remoteToken", "");
+        final int timeoutMs = call.getInt("timeoutMs", 6000);
+        if (remoteToken == null || remoteToken.trim().isEmpty()) {
+            call.reject("对方连接码不能为空");
+            return;
+        }
+        executor.execute(() -> {
+            try {
+                QUICNode node = getOrCreateQUICNode();
+                String resJSON = node.connectP2P(remoteToken.trim(), timeoutMs);
+                call.resolve(new JSObject(resJSON));
+            } catch (Throwable t) {
+                call.reject("P2P 直连失败: " + t.getMessage(), t instanceof Exception ? (Exception) t : null);
+            }
+        });
+    }
+
+    @PluginMethod
+    public void p2pPunch(PluginCall call) {
+        final String remoteToken = call.getString("remoteToken", "");
+        final int durationMs = call.getInt("durationMs", 8000);
+        if (remoteToken == null || remoteToken.trim().isEmpty()) {
+            call.reject("对方连接码不能为空");
+            return;
+        }
+        executor.execute(() -> {
+            try {
+                QUICNode node = getOrCreateQUICNode();
+                String resJSON = node.punchP2P(remoteToken.trim(), durationMs);
+                call.resolve(new JSObject(resJSON));
+            } catch (Throwable t) {
+                call.reject("P2P 双向打洞失败: " + t.getMessage(), t instanceof Exception ? (Exception) t : null);
+            }
+        });
+    }
+
+    @PluginMethod
     public void openLocalFile(PluginCall call) {
         final String filePath = call.getString("filePath", "");
         final String mimeHint = call.getString("mimeType", "");

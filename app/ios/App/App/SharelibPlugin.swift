@@ -31,6 +31,11 @@ public class SharelibPlugin: CAPPlugin, CAPBridgedPlugin {
         CAPPluginMethod(name: "quicSendUri", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "quicSpeedTest", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "quicCancelTransfer", returnType: CAPPluginReturnPromise),
+        CAPPluginMethod(name: "p2pGatherTicket", returnType: CAPPluginReturnPromise),
+        CAPPluginMethod(name: "p2pStopKeepalive", returnType: CAPPluginReturnPromise),
+        CAPPluginMethod(name: "p2pParseTicket", returnType: CAPPluginReturnPromise),
+        CAPPluginMethod(name: "p2pConnect", returnType: CAPPluginReturnPromise),
+        CAPPluginMethod(name: "p2pPunch", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "setClipboardAutoSync", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "getSystemClipboard", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "setSystemClipboard", returnType: CAPPluginReturnPromise),
@@ -727,6 +732,126 @@ public class SharelibPlugin: CAPPlugin, CAPBridgedPlugin {
             self.stateLock.unlock()
             let cancelled = !transferId.isEmpty && (node?.cancelTransfer(transferId) ?? false)
             call.resolve(["cancelled": cancelled])
+        }
+    }
+
+    // MARK: - Serverless P2P (STUN + UPnP + IPv6 + QR Ticket)
+
+    @objc func p2pGatherTicket(_ call: CAPPluginCall) {
+        let deviceId = call.getString("deviceId") ?? ""
+        let deviceName = call.getString("deviceName") ?? UIDevice.current.name
+        let platform = call.getString("platform") ?? "ios"
+        let timeoutMs = call.getInt("timeoutMs") ?? 3500
+        workQueue.async { [weak self] in
+            guard let self = self, let node = self.getOrCreateQUICNode() else {
+                call.reject("QUICNode 不可用")
+                return
+            }
+            var err: NSError?
+            let resJSON = node.gatherP2PTicket(
+                deviceId,
+                deviceName: deviceName,
+                platform: platform,
+                timeoutMs: timeoutMs,
+                error: &err
+            )
+            if let err = err {
+                call.reject("生成 P2P 连接码失败: \(err.localizedDescription)")
+                return
+            }
+            if let dict = Self.parseJSONObject(resJSON) {
+                call.resolve(dict)
+            } else {
+                call.reject("P2P 连接码结果解析失败")
+            }
+        }
+    }
+
+    @objc func p2pStopKeepalive(_ call: CAPPluginCall) {
+        workQueue.async { [weak self] in
+            guard let self = self else { return }
+            self.stateLock.lock()
+            let node = self.quicNode
+            self.stateLock.unlock()
+            node?.stopP2PKeepalive()
+            call.resolve(["ok": true])
+        }
+    }
+
+    @objc func p2pParseTicket(_ call: CAPPluginCall) {
+        let token = (call.getString("token") ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !token.isEmpty else {
+            call.reject("连接码不能为空")
+            return
+        }
+        workQueue.async { [weak self] in
+            guard let self = self, let node = self.getOrCreateQUICNode() else {
+                call.reject("QUICNode 不可用")
+                return
+            }
+            var err: NSError?
+            let resJSON = node.parseP2PTicket(token, error: &err)
+            if let err = err {
+                call.reject("连接码格式无效: \(err.localizedDescription)")
+                return
+            }
+            if let dict = Self.parseJSONObject(resJSON) {
+                call.resolve(dict)
+            } else {
+                call.reject("连接码解析失败")
+            }
+        }
+    }
+
+    @objc func p2pConnect(_ call: CAPPluginCall) {
+        let remoteToken = (call.getString("remoteToken") ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+        let timeoutMs = call.getInt("timeoutMs") ?? 6000
+        guard !remoteToken.isEmpty else {
+            call.reject("对方连接码不能为空")
+            return
+        }
+        workQueue.async { [weak self] in
+            guard let self = self, let node = self.getOrCreateQUICNode() else {
+                call.reject("QUICNode 不可用")
+                return
+            }
+            var err: NSError?
+            let resJSON = node.connectP2P(remoteToken, timeoutMs: timeoutMs, error: &err)
+            if let err = err {
+                call.reject("P2P 直连失败: \(err.localizedDescription)")
+                return
+            }
+            if let dict = Self.parseJSONObject(resJSON) {
+                call.resolve(dict)
+            } else {
+                call.reject("P2P 连接结果解析失败")
+            }
+        }
+    }
+
+    @objc func p2pPunch(_ call: CAPPluginCall) {
+        let remoteToken = (call.getString("remoteToken") ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+        let durationMs = call.getInt("durationMs") ?? 8000
+        guard !remoteToken.isEmpty else {
+            call.reject("对方连接码不能为空")
+            return
+        }
+        workQueue.async { [weak self] in
+            guard let self = self, let node = self.getOrCreateQUICNode() else {
+                call.reject("QUICNode 不可用")
+                return
+            }
+            var err: NSError?
+            let resJSON = node.punchP2P(remoteToken, durationMs: durationMs, error: &err)
+            if let err = err {
+                call.reject("P2P 双向打洞失败: \(err.localizedDescription)")
+                return
+            }
+            if let dict = Self.parseJSONObject(resJSON) {
+                call.resolve(dict)
+            } else {
+                call.reject("P2P 打洞结果解析失败")
+            }
         }
     }
 
