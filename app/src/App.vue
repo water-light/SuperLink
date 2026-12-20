@@ -20,6 +20,7 @@ import { kApp } from 'konsta/vue'
 import router, { routeTransition } from '@/router'
 import { HOME_PATH } from '@/router/tabs'
 import { setupAndroidBackButton } from '@/router/backHandler'
+import { useChatStore } from '@/stores/chat'
 import { useClipboardStore } from '@/stores/clipboard'
 import { useDeviceStore } from '@/stores/device'
 import { useSettingsStore } from '@/stores/settings'
@@ -29,6 +30,7 @@ import { useUiStore } from '@/stores/ui'
 import AppToast from '@/components/common/AppToast.vue'
 import IncomingShareSheet from '@/components/share/IncomingShareSheet.vue'
 
+const chatStore = useChatStore()
 const clipboardStore = useClipboardStore()
 const deviceStore = useDeviceStore()
 const settingsStore = useSettingsStore()
@@ -55,6 +57,7 @@ let teardownBack: (() => void) | null = null
 let teardownShare: (() => void) | null = null
 let teardownClipboard: (() => void) | null = null
 let teardownTransfer: (() => void) | null = null
+let teardownChat: (() => void) | null = null
 
 onMounted(async () => {
   if (Capacitor.isNativePlatform()) {
@@ -68,6 +71,7 @@ onMounted(async () => {
     teardownShare = await shareStore.init()
     teardownClipboard = await clipboardStore.init()
     teardownTransfer = await transferStore.init()
+    teardownChat = await chatStore.init()
     void deviceStore.initMdns()
   }
 })
@@ -77,6 +81,7 @@ onUnmounted(() => {
   teardownShare?.()
   teardownClipboard?.()
   teardownTransfer?.()
+  teardownChat?.()
   void deviceStore.teardownMdns()
 })
 </script>

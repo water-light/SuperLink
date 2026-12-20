@@ -23,6 +23,8 @@ enum FrameType {
   FRAME_TYPE_FILE_CHUNK_REQ = 13;
   FRAME_TYPE_FILE_CHUNK_ACK = 14;
   FRAME_TYPE_ERROR = 15;
+  FRAME_TYPE_CHAT = 16;
+  FRAME_TYPE_CHAT_ACK = 17;
 }
 
 message ControlFrame {
@@ -45,6 +47,8 @@ message ControlFrame {
     ClipboardAckPayload clipboard_ack = 22;
     FileChunkReq file_chunk_req = 23;
     FileChunkAck file_chunk_ack = 24;
+    ChatPayload chat = 25;
+    ChatAckPayload chat_ack = 26;
   }
 }
 
@@ -157,4 +161,28 @@ message FileCompletePayload {
 message ErrorPayload {
   int32 code = 1;
   string message = 2;
+}
+
+// Unified LAN / P2P chat message frame.
+message ChatPayload {
+  string id = 1;
+  string sender_id = 2;
+  string sender_name = 3;
+  string sender_platform = 4; // "windows" | "macos" | "android" | "ios" | "linux"
+  string content = 5;
+  string content_type = 6;    // "text" | "url" | "code" | "file" | "image"
+  string reply_to_id = 7;
+  string reply_preview = 8;
+  string file_name = 9;
+  int64 file_size = 10;
+  string mime_type = 11;
+  string transfer_id = 12;
+  int64 timestamp_ms = 13;
+}
+
+message ChatAckPayload {
+  string id = 1;
+  bool ok = 2;
+  int64 received_at_ms = 3;
+  string error = 4;
 }

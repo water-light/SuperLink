@@ -538,6 +538,44 @@ public class SharelibPlugin extends Plugin {
     }
 
     @PluginMethod
+    public void quicSendChat(PluginCall call) {
+        final String addr = call.getString("addr", "");
+        final String msgId = call.getString("msgId", "");
+        final String senderId = call.getString("senderId", "");
+        final String senderName = call.getString("senderName", Build.MODEL != null ? Build.MODEL : "Android");
+        final String senderPlatform = call.getString("senderPlatform", "android");
+        final String content = call.getString("content", "");
+        final String contentType = call.getString("contentType", "text");
+        final String replyToId = call.getString("replyToId", "");
+        final String replyPreview = call.getString("replyPreview", "");
+
+        if (addr == null || addr.trim().isEmpty()) {
+            call.reject("目标地址 addr 不能为空");
+            return;
+        }
+        executor.execute(() -> {
+            try {
+                QUICNode node = getOrCreateQUICNode();
+                String resJSON = node.sendChat(
+                    addr.trim(),
+                    msgId != null ? msgId : "",
+                    senderId != null ? senderId : "",
+                    senderName != null ? senderName : "",
+                    senderPlatform != null ? senderPlatform : "android",
+                    content != null ? content : "",
+                    contentType != null ? contentType : "text",
+                    replyToId != null ? replyToId : "",
+                    replyPreview != null ? replyPreview : ""
+                );
+                JSObject result = new JSObject(resJSON);
+                call.resolve(result);
+            } catch (Throwable t) {
+                call.reject("QUIC 聊天发送失败: " + t.getMessage(), t instanceof Exception ? (Exception) t : null);
+            }
+        });
+    }
+
+    @PluginMethod
     public void pickFiles(PluginCall call) {
         final String mimeType = call.getString("mimeType", "*/*");
         Intent intent = new Intent(Intent.ACTION_OPEN_DOCUMENT);
@@ -889,6 +927,16 @@ public class SharelibPlugin extends Plugin {
                             notifyListeners("quicTransferProgress", ev);
                         } catch (JSONException ignored) {
                             // Ignore malformed progress JSON
+                        }
+                    }
+
+                    @Override
+                    public void onChatReceived(String chatJSON) {
+                        try {
+                            JSObject ev = new JSObject(chatJSON);
+                            notifyListeners("quicChatReceived", ev);
+                        } catch (JSONException ignored) {
+                            // Ignore malformed chat JSON
                         }
                     }
 

@@ -22,6 +22,35 @@ export interface MDNSDevice {
 }
 
 /**
+ * QUICChatEvent is serialized to JSON and passed to QUICListener.OnChatReceived.
+ */
+export interface QUICChatEvent {
+    "id": string;
+    "remoteAddr": string;
+    "senderId": string;
+    "senderName": string;
+    "senderPlatform": string;
+    "content": string;
+    "contentType": string;
+    "replyToId"?: string;
+    "replyPreview"?: string;
+    "fileName"?: string;
+    "fileSize"?: number;
+    "mimeType"?: string;
+    "transferId"?: string;
+    "timestampMs": number;
+}
+
+/**
+ * QUICChatResult is returned as JSON when SendChat completes.
+ */
+export interface QUICChatResult {
+    "id": string;
+    "ok": boolean;
+    "receivedAtMs": number;
+}
+
+/**
  * QUICFileResult is returned as JSON when SendFile completes.
  */
 export interface QUICFileResult {

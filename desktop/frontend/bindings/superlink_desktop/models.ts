@@ -135,6 +135,18 @@ export interface QUICPingResult {
     "rttMs": number;
 }
 
+export interface QUICSendChatOptions {
+    "addr": string;
+    "msgId": string;
+    "senderId": string;
+    "senderName": string;
+    "senderPlatform": string;
+    "content": string;
+    "contentType": string;
+    "replyToId": string;
+    "replyPreview": string;
+}
+
 export interface QUICSendClipboardOptions {
     "addr": string;
     "senderId": string;

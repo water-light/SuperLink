@@ -9,6 +9,11 @@ import type {} from "../github.com/wailsapp/wails/v3/internal/eventdata.js";
 import "../github.com/wailsapp/wails/v3/internal/eventcreate.js";
 
 /**
+ * Name of the custom event "chat:received".
+ */
+export const ChatReceived = "chat:received";
+
+/**
  * Name of the custom event "clipboard:file-received".
  */
 export const ClipboardFileReceived = "clipboard:file-received";

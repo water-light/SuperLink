@@ -1,5 +1,5 @@
 import type { Component } from 'vue'
-import { ArrowLeftRight, ClipboardList, Settings } from 'lucide-vue-next'
+import { ArrowLeftRight, ClipboardList, MessageSquare, Settings } from 'lucide-vue-next'
 
 export interface RootTabConfig {
   /** 子路由相对路径（用于 router） */
@@ -25,6 +25,14 @@ export const ROOT_TABS: RootTabConfig[] = [
     name: 'PeerView',
     label: '设备发现',
     icon: ArrowLeftRight,
+    keepAlive: true,
+  },
+  {
+    segment: 'chat',
+    path: '/chat',
+    name: 'ChatListView',
+    label: '聊天',
+    icon: MessageSquare,
     keepAlive: true,
   },
   {

@@ -39,7 +39,33 @@ type QUICListener interface {
 	OnClipboardReceived(clipboardJSON string)
 	OnFileReceived(fileJSON string)
 	OnTransferProgress(progressJSON string)
+	OnChatReceived(chatJSON string)
 	OnError(code int, message string)
+}
+
+// QUICChatEvent is serialized to JSON and passed to QUICListener.OnChatReceived.
+type QUICChatEvent struct {
+	ID             string `json:"id"`
+	RemoteAddr     string `json:"remoteAddr"`
+	SenderID       string `json:"senderId"`
+	SenderName     string `json:"senderName"`
+	SenderPlatform string `json:"senderPlatform"`
+	Content        string `json:"content"`
+	ContentType    string `json:"contentType"`
+	ReplyToID      string `json:"replyToId,omitempty"`
+	ReplyPreview   string `json:"replyPreview,omitempty"`
+	FileName       string `json:"fileName,omitempty"`
+	FileSize       int64  `json:"fileSize,omitempty"`
+	MimeType       string `json:"mimeType,omitempty"`
+	TransferID     string `json:"transferId,omitempty"`
+	TimestampMs    int64  `json:"timestampMs"`
+}
+
+// QUICChatResult is returned as JSON when SendChat completes.
+type QUICChatResult struct {
+	ID           string `json:"id"`
+	OK           bool   `json:"ok"`
+	ReceivedAtMs int64  `json:"receivedAtMs"`
 }
 
 // QUICClipboardEvent is serialized to JSON and passed to QUICListener.OnClipboardReceived.
@@ -562,6 +588,56 @@ func (n *QUICNode) handleIncomingStream(stream *quic.Stream, remote string) {
 
 	case pb.FrameType_FRAME_TYPE_FILE_CHUNK_REQ:
 		n.handleIncomingFileChunk(stream, frame.GetFileChunkReq())
+
+	case pb.FrameType_FRAME_TYPE_CHAT:
+		chat := frame.GetChat()
+		if chat == nil {
+			return
+		}
+		nowMs := time.Now().UnixMilli()
+		ts := chat.GetTimestampMs()
+		if ts == 0 {
+			ts = nowMs
+		}
+		ev := QUICChatEvent{
+			ID:             chat.GetId(),
+			RemoteAddr:     remote,
+			SenderID:       chat.GetSenderId(),
+			SenderName:     chat.GetSenderName(),
+			SenderPlatform: chat.GetSenderPlatform(),
+			Content:        chat.GetContent(),
+			ContentType:    chat.GetContentType(),
+			ReplyToID:      chat.GetReplyToId(),
+			ReplyPreview:   chat.GetReplyPreview(),
+			FileName:       chat.GetFileName(),
+			FileSize:       chat.GetFileSize(),
+			MimeType:       chat.GetMimeType(),
+			TransferID:     chat.GetTransferId(),
+			TimestampMs:    ts,
+		}
+		if ev.ContentType == "" {
+			ev.ContentType = "text"
+		}
+
+		n.mu.Lock()
+		l := n.listener
+		n.mu.Unlock()
+		if l != nil {
+			if raw, err := json.Marshal(ev); err == nil {
+				l.OnChatReceived(string(raw))
+			}
+		}
+
+		_ = writeControlFrame(stream, &pb.ControlFrame{
+			Type: pb.FrameType_FRAME_TYPE_CHAT_ACK,
+			Payload: &pb.ControlFrame_ChatAck{
+				ChatAck: &pb.ChatAckPayload{
+					Id:           chat.GetId(),
+					Ok:           true,
+					ReceivedAtMs: nowMs,
+				},
+			},
+		})
 	}
 }
 
@@ -776,6 +852,78 @@ func (n *QUICNode) SendClipboard(
 		return "", errors.New(ack.GetError())
 	}
 	return ack.GetId(), nil
+}
+
+// SendChat sends a Protobuf ChatPayload over QUIC to addr ("ip:port") and returns a JSON QUICChatResult.
+func (n *QUICNode) SendChat(
+	addr string,
+	msgID string,
+	senderID string,
+	senderName string,
+	senderPlatform string,
+	content string,
+	contentType string,
+	replyToID string,
+	replyPreview string,
+) (string, error) {
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+
+	stream, _, err := n.openStreamWithRetry(ctx, addr)
+	if err != nil {
+		return "", err
+	}
+	defer func() { _ = stream.Close() }()
+
+	id := strings.TrimSpace(msgID)
+	if id == "" {
+		id = fmt.Sprintf("chat-%d", time.Now().UnixNano())
+	}
+	ct := strings.TrimSpace(contentType)
+	if ct == "" {
+		ct = "text"
+	}
+
+	if err := writeControlFrame(stream, &pb.ControlFrame{
+		Type: pb.FrameType_FRAME_TYPE_CHAT,
+		Payload: &pb.ControlFrame_Chat{
+			Chat: &pb.ChatPayload{
+				Id:             id,
+				SenderId:       senderID,
+				SenderName:     senderName,
+				SenderPlatform: senderPlatform,
+				Content:        content,
+				ContentType:    ct,
+				ReplyToId:      replyToID,
+				ReplyPreview:   replyPreview,
+				TimestampMs:    time.Now().UnixMilli(),
+			},
+		},
+	}); err != nil {
+		return "", err
+	}
+
+	resp, err := readControlFrame(stream)
+	if err != nil {
+		return "", err
+	}
+	ack := resp.GetChatAck()
+	if resp.GetType() != pb.FrameType_FRAME_TYPE_CHAT_ACK || ack == nil {
+		return "", fmt.Errorf("unexpected chat ack type: %v", resp.GetType())
+	}
+	if !ack.GetOk() {
+		return "", errors.New(ack.GetError())
+	}
+
+	raw, err := json.Marshal(QUICChatResult{
+		ID:           ack.GetId(),
+		OK:           true,
+		ReceivedAtMs: ack.GetReceivedAtMs(),
+	})
+	if err != nil {
+		return "", err
+	}
+	return string(raw), nil
 }
 
 // RunSpeedTest runs a multi-stream high-performance QUIC speed test against addr ("ip:port").

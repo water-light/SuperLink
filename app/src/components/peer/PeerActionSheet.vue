@@ -8,6 +8,7 @@ import {
   Copy,
   Gauge,
   Link2,
+  MessageSquare,
   Pin,
   Send,
   ShieldCheck,
@@ -30,6 +31,7 @@ const props = defineProps<{
 
 const emit = defineEmits<{
   close: []
+  openChat: [peer: PeerDevice]
   sendFile: [peer: PeerDevice]
   sendClipboard: [peer: PeerDevice, text: string]
   speedTest: [peer: PeerDevice]
@@ -97,30 +99,36 @@ function onTrustToggleChange() {
 
     <div v-if="peer" class="pb-5">
       <!-- 快捷传输操作区 -->
-      <div v-if="isOnline" class="px-4 pt-3 pb-1 flex items-center space-x-2">
-        <k-button rounded class="flex-1" @click="emit('sendFile', peer)">
-          <Send class="w-4 h-4 mr-1.5" />
-          <span>发文件</span>
+      <div v-if="isOnline" class="px-4 pt-3 pb-1 space-y-2">
+        <k-button rounded class="w-full" @click="emit('openChat', peer)">
+          <MessageSquare class="w-4 h-4 mr-1.5" />
+          <span>开始聊天</span>
         </k-button>
-        <k-button
-          rounded
-          tonal
-          class="flex-1"
-          @click="showTextInput = !showTextInput"
-        >
-          <ClipboardList class="w-4 h-4 mr-1.5" />
-          <span>发文本</span>
-        </k-button>
-        <k-button
-          rounded
-          outline
-          class="flex-1"
-          :disabled="speedTesting"
-          @click="emit('speedTest', peer)"
-        >
-          <Gauge class="w-4 h-4 mr-1.5" />
-          <span>{{ speedTesting ? '测速中' : 'QUIC 测速' }}</span>
-        </k-button>
+        <div class="flex items-center space-x-2">
+          <k-button rounded tonal class="flex-1" @click="emit('sendFile', peer)">
+            <Send class="w-4 h-4 mr-1.5" />
+            <span>发文件</span>
+          </k-button>
+          <k-button
+            rounded
+            tonal
+            class="flex-1"
+            @click="showTextInput = !showTextInput"
+          >
+            <ClipboardList class="w-4 h-4 mr-1.5" />
+            <span>发文本</span>
+          </k-button>
+          <k-button
+            rounded
+            outline
+            class="flex-1"
+            :disabled="speedTesting"
+            @click="emit('speedTest', peer)"
+          >
+            <Gauge class="w-4 h-4 mr-1.5" />
+            <span>{{ speedTesting ? '测速中' : 'QUIC 测速' }}</span>
+          </k-button>
+        </div>
       </div>
 
       <!-- QUIC 即时测速实时进度与结果 -->

@@ -15,6 +15,7 @@ import type * as main$0 from "../../../../../superlink_desktop/models.js";
 declare module "@wailsio/runtime" {
     namespace Events {
         interface CustomEvents {
+            "chat:received": sharelib$0.QUICChatEvent;
             "clipboard:file-received": main$0.DesktopFileEvent;
             "clipboard:local-changed": string;
             "clipboard:received": main$0.DesktopClipboardEvent;

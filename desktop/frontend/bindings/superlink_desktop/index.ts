@@ -21,6 +21,7 @@ export type {
     QUICIncomingMessage,
     QUICMessageResult,
     QUICPingResult,
+    QUICSendChatOptions,
     QUICSendClipboardOptions,
     QUICSendFileOptions,
     QUICSpeedTestOptions,

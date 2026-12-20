@@ -85,3 +85,38 @@ export type ThemePreference = 'auto' | 'ios' | 'material'
 
 export type PeerFilterMode = 'all' | 'online' | 'trusted'
 
+export type ChatMessageType = 'text' | 'url' | 'code' | 'image' | 'file'
+
+export type ChatDeliveryStatus = 'sending' | 'delivered' | 'failed'
+
+export interface ChatMessage {
+  id: string
+  peerId: string
+  direction: 'outgoing' | 'incoming'
+  senderName: string
+  type: ChatMessageType
+  content: string
+  createdAt: number
+  status: ChatDeliveryStatus
+  errorMessage?: string
+  replyToId?: string
+  replyPreview?: string
+  fileName?: string
+  fileSize?: number
+  mimeType?: string
+  savedPath?: string
+  sourceUri?: string
+  transferId?: string
+  progress?: number
+}
+
+export interface ChatThreadMeta {
+  peerId: string
+  name: string
+  platform: DevicePlatform
+  ip: string
+  port: number
+  lastMessage: string
+  lastAt: number
+}
+

@@ -26,6 +26,7 @@ public class SharelibPlugin: CAPPlugin, CAPBridgedPlugin {
         CAPPluginMethod(name: "quicPing", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "quicSendMessage", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "quicSendClipboard", returnType: CAPPluginReturnPromise),
+        CAPPluginMethod(name: "quicSendChat", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "quicSendFile", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "quicSendUri", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "quicSpeedTest", returnType: CAPPluginReturnPromise),
@@ -512,6 +513,51 @@ public class SharelibPlugin: CAPPlugin, CAPBridgedPlugin {
                 return
             }
             call.resolve(["id": id, "addr": addr])
+        }
+    }
+
+    @objc func quicSendChat(_ call: CAPPluginCall) {
+        let addr = (call.getString("addr") ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+        let msgId = call.getString("msgId") ?? ""
+        let senderId = call.getString("senderId") ?? ""
+        let senderName = call.getString("senderName") ?? UIDevice.current.name
+        let senderPlatform = call.getString("senderPlatform") ?? "ios"
+        let content = call.getString("content") ?? ""
+        let contentType = call.getString("contentType") ?? "text"
+        let replyToId = call.getString("replyToId") ?? ""
+        let replyPreview = call.getString("replyPreview") ?? ""
+
+        guard !addr.isEmpty else {
+            call.reject("目标地址 addr 不能为空")
+            return
+        }
+        workQueue.async { [weak self] in
+            guard let self = self, let node = self.getOrCreateQUICNode() else {
+                call.reject("QUICNode 不可用")
+                return
+            }
+            var err: NSError?
+            let resJSON = node.sendChat(
+                addr,
+                msgID: msgId,
+                senderID: senderId,
+                senderName: senderName,
+                senderPlatform: senderPlatform,
+                content: content,
+                contentType: contentType,
+                replyToID: replyToId,
+                replyPreview: replyPreview,
+                error: &err
+            )
+            if let err = err {
+                call.reject("QUIC 聊天发送失败: \(err.localizedDescription)")
+                return
+            }
+            if let dict = Self.parseJSONObject(resJSON) {
+                call.resolve(dict)
+            } else {
+                call.resolve(["id": msgId, "ok": true, "receivedAtMs": Int64(Date().timeIntervalSince1970 * 1000)])
+            }
         }
     }
 
@@ -1092,6 +1138,11 @@ private final class QUICListenerBridge: NSObject, SharelibQUICListenerProtocol {
     func onTransferProgress(_ progressJSON: String?) {
         guard let ev = SharelibPlugin.parseJSONObject(progressJSON) else { return }
         plugin?.notifyListeners("quicTransferProgress", data: ev)
+    }
+
+    func onChatReceived(_ chatJSON: String?) {
+        guard let ev = SharelibPlugin.parseJSONObject(chatJSON) else { return }
+        plugin?.notifyListeners("quicChatReceived", data: ev)
     }
 
     func onError(_ code: Int, message: String?) {

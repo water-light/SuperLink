@@ -640,6 +640,13 @@ func (l *desktopQUICListener) OnTransferProgress(progressJSON string) {
 	}
 }
 
+func (l *desktopQUICListener) OnChatReceived(chatJSON string) {
+	var ev sharelib.QUICChatEvent
+	if err := json.Unmarshal([]byte(chatJSON), &ev); err == nil {
+		l.svc.emit("chat:received", ev)
+	}
+}
+
 func (l *desktopQUICListener) OnError(code int, message string) {
 	l.svc.emit("quic:error", SharelibErrorEvent{Code: code, Error: message})
 }
@@ -993,4 +1000,43 @@ func (s *SharelibService) QUICSpeedTest(opts QUICSpeedTestOptions) (sharelib.QUI
 		return sharelib.QUICSpeedResult{}, err
 	}
 	return res, nil
+}
+
+type QUICSendChatOptions struct {
+	Addr           string `json:"addr"`
+	MsgID          string `json:"msgId"`
+	SenderID       string `json:"senderId"`
+	SenderName     string `json:"senderName"`
+	SenderPlatform string `json:"senderPlatform"`
+	Content        string `json:"content"`
+	ContentType    string `json:"contentType"`
+	ReplyToID      string `json:"replyToId"`
+	ReplyPreview   string `json:"replyPreview"`
+}
+
+func (s *SharelibService) QUICSendChat(opts QUICSendChatOptions) (sharelib.QUICChatResult, error) {
+	node := s.getOrCreateQUIC()
+	raw, err := node.SendChat(
+		opts.Addr,
+		opts.MsgID,
+		opts.SenderID,
+		opts.SenderName,
+		opts.SenderPlatform,
+		opts.Content,
+		opts.ContentType,
+		opts.ReplyToID,
+		opts.ReplyPreview,
+	)
+	if err != nil {
+		return sharelib.QUICChatResult{}, err
+	}
+	var res sharelib.QUICChatResult
+	if err := json.Unmarshal([]byte(raw), &res); err != nil {
+		return sharelib.QUICChatResult{}, err
+	}
+	return res, nil
+}
+
+func (s *SharelibService) BuildImagePreview(filePath string, mimeType string) string {
+	return buildImagePreviewDataURL(filePath, mimeType)
 }

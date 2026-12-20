@@ -19,6 +19,7 @@ import {
   KeyRound,
   Laptop,
   Link2,
+  MessageSquare,
   Monitor,
   Pin,
   Play,
@@ -42,12 +43,14 @@ import {
 } from 'lucide-vue-next'
 import * as SharelibService from '../bindings/superlink_desktop/sharelibservice'
 import * as AppEvents from '../bindings/events'
-import type { MDNSDevice, QUICTransferProgress } from '../bindings/share_lib/models'
+import type { MDNSDevice, QUICChatEvent, QUICTransferProgress } from '../bindings/share_lib/models'
 import type {
   DesktopClipboardEvent,
   DesktopFileEvent,
   PickedFileInfo,
 } from '../bindings/superlink_desktop/models'
+import DesktopChatPanel from './components/DesktopChatPanel.vue'
+import { useChatStore } from './stores/chat'
 import { useDeviceStore } from './stores/device'
 import type {
   ClipboardItem,
@@ -57,18 +60,25 @@ import type {
   PeerFilterMode,
 } from './types/superlink'
 
-type NavTab = 'peers' | 'transfers' | 'clipboard' | 'diagnostics'
+type NavTab = 'peers' | 'chat' | 'transfers' | 'clipboard' | 'diagnostics'
 
 const deviceStore = useDeviceStore()
+const chatStore = useChatStore()
 const activeTab = ref<NavTab>('peers')
 const mainScrollRef = ref<HTMLElement | null>(null)
 
 function selectTab(tab: NavTab) {
   activeTab.value = tab
+  chatStore.setChatTabActive(tab === 'chat')
   if (tab === 'clipboard') {
     unreadClipboardCount.value = 0
   }
   mainScrollRef.value?.scrollTo({ top: 0 })
+}
+
+function openPeerChat(peer: PeerDevice) {
+  chatStore.openThread(peer.id)
+  selectTab('chat')
 }
 
 const toastMessage = ref('')
@@ -804,6 +814,7 @@ onMounted(async () => {
       if (activeTab.value !== 'clipboard') {
         unreadClipboardCount.value++
       }
+      chatStore.handleIncomingFile(data)
       showSyncBanner({
         title: `有新的剪贴板同步 · 来自 ${sender}`,
         subtitle: data.copiedAsImage
@@ -828,8 +839,16 @@ onMounted(async () => {
       const prog = ev.data as QUICTransferProgress
       const prevStatus = transferTasks.value.find((t) => t.id === prog.transferId)?.status
       applyTransferProgress(prog)
+      chatStore.handleTransferProgress(prog)
       if (prog.direction === 'receive' && prog.status === 'completed' && prevStatus !== 'completed') {
         showToast(`接收完成：${prog.fileName} (${prog.avgMBps.toFixed(1)} MB/s)`)
+      }
+    }),
+    Events.On(AppEvents.ChatReceived, (ev) => {
+      const incoming = ev.data as QUICChatEvent
+      const handled = chatStore.handleIncomingChat(incoming)
+      if (handled && (activeTab.value !== 'chat' || chatStore.activePeerId !== handled.peerId)) {
+        showToast(`新消息 · ${handled.msg.senderName}：${handled.msg.content.slice(0, 36)}`)
       }
     }),
     Events.On(AppEvents.FilesDropped, async (ev) => {
@@ -837,14 +856,21 @@ onMounted(async () => {
       isDraggingFile.value = false
       const paths = (ev.data as string[]) || []
       if (paths.length === 0) return
-      const target = effectiveTransferPeer.value
+      const target =
+        activeTab.value === 'chat' && chatStore.activePeer && chatStore.activePeer.status !== 'offline'
+          ? chatStore.activePeer
+          : effectiveTransferPeer.value
       if (!target) {
         showToast('请先打开手机端 SuperLink，再拖入文件发送')
         return
       }
       const inspected = await SharelibService.InspectFiles(paths)
       if (inspected && inspected.length > 0) {
-        enqueuePickedFilesToPeer(target, inspected)
+        if (activeTab.value === 'chat') {
+          void chatStore.sendFilesInChat(target, inspected, false)
+        } else {
+          enqueuePickedFilesToPeer(target, inspected)
+        }
       }
     }),
   )
@@ -896,6 +922,25 @@ onUnmounted(() => {
           <Radar :size="17" />
           <span>附近设备</span>
           <span class="nav-badge">{{ deviceStore.onlineCount }}</span>
+        </button>
+
+        <button
+          type="button"
+          class="nav-item"
+          draggable="false"
+          :class="{ active: activeTab === 'chat' }"
+          @pointerdown.left="selectTab('chat')"
+          @click="selectTab('chat')"
+        >
+          <MessageSquare :size="17" />
+          <span>局域网聊天</span>
+          <span
+            v-if="chatStore.totalUnread > 0"
+            class="nav-badge"
+            style="background: var(--danger); color: #fff;"
+          >
+            {{ chatStore.totalUnread > 99 ? '99+' : chatStore.totalUnread }}
+          </span>
         </button>
 
         <button
@@ -959,7 +1004,10 @@ onUnmounted(() => {
     </aside>
 
     <!-- 主内容区 -->
-    <main ref="mainScrollRef" class="main">
+    <main ref="mainScrollRef" class="main" :class="{ 'is-chat-mode': activeTab === 'chat' }">
+      <!-- Tab: 局域网聊天 -->
+      <DesktopChatPanel v-if="activeTab === 'chat'" @toast="showToast" />
+
       <!-- Tab 1: 附近设备 -->
       <section v-if="activeTab === 'peers'">
         <div class="page-header">
@@ -1173,6 +1221,14 @@ onUnmounted(() => {
               <button
                 type="button"
                 class="btn btn-sm btn-primary"
+                @click="openPeerChat(peer)"
+              >
+                <MessageSquare :size="13" />
+                <span>聊天</span>
+              </button>
+              <button
+                type="button"
+                class="btn btn-sm btn-tonal"
                 :disabled="peer.status === 'offline'"
                 @click="pickAndSendToPeer(peer, 'all')"
               >

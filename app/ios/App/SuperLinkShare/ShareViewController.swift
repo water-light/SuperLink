@@ -1305,5 +1305,6 @@ private final class ShareExtQUICBridge: NSObject, SharelibQUICListenerProtocol {
     func onTransferProgress(_ progressJSON: String?) {
         onProgressHandler(progressJSON)
     }
+    func onChatReceived(_ chatJSON: String?) {}
     func onError(_ code: Int, message: String?) {}
 }

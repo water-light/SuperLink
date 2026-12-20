@@ -85,6 +85,11 @@ function openPeerActions(peer: PeerDevice) {
   showPeerSheet.value = true
 }
 
+function handleOpenChat(peer: PeerDevice) {
+  showPeerSheet.value = false
+  router.push(`/chat/${encodeURIComponent(peer.id)}`)
+}
+
 async function triggerFilePicker(peer: PeerDevice) {
   if (Capacitor.isNativePlatform()) {
     showPeerSheet.value = false
@@ -356,6 +361,7 @@ function resetFilters() {
       :speed-progress="deviceStore.speedProgress"
       :speed-result="selectedPeer ? (deviceStore.speedResultByPeer[selectedPeer.id] ?? null) : null"
       @close="showPeerSheet = false"
+      @open-chat="handleOpenChat"
       @send-file="triggerFilePicker"
       @send-clipboard="handleSendClipboard"
       @speed-test="handleSpeedTest"

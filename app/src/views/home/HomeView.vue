@@ -2,6 +2,7 @@
 import { computed, type Component } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { CACHED_TAB_NAMES, ROOT_TABS } from '@/router/tabs'
+import { useChatStore } from '@/stores/chat'
 import { useTransferStore } from '@/stores/transfer'
 
 defineOptions({ name: 'HomeView' })
@@ -16,6 +17,7 @@ interface TabItem {
 
 const route = useRoute()
 const router = useRouter()
+const chatStore = useChatStore()
 const transferStore = useTransferStore()
 
 const activeTransferCount = computed(() => transferStore.runningCount)
@@ -26,7 +28,12 @@ const tabs = computed<TabItem[]>(() =>
     name: tab.name,
     label: tab.label,
     icon: tab.icon,
-    badge: tab.path === '/peer' ? activeTransferCount.value : undefined,
+    badge:
+      tab.path === '/peer'
+        ? activeTransferCount.value
+        : tab.path === '/chat'
+          ? chatStore.totalUnread
+          : undefined,
   })),
 )
 

@@ -80,3 +80,40 @@ export interface DesktopTransferTask {
   createdAt: number
 }
 
+export type ChatMessageType = 'text' | 'url' | 'code' | 'image' | 'file'
+
+export type ChatDeliveryStatus = 'sending' | 'delivered' | 'failed'
+
+export interface ChatMessage {
+  id: string
+  peerId: string
+  direction: 'outgoing' | 'incoming'
+  senderName: string
+  type: ChatMessageType
+  content: string
+  createdAt: number
+  status: ChatDeliveryStatus
+  errorMessage?: string
+  replyToId?: string
+  replyPreview?: string
+  fileName?: string
+  fileSize?: number
+  mimeType?: string
+  savedPath?: string
+  sourcePath?: string
+  previewDataUrl?: string
+  transferId?: string
+  progress?: number
+  copiedToSystem?: boolean
+}
+
+export interface ChatThreadMeta {
+  peerId: string
+  name: string
+  platform: DevicePlatform
+  ip: string
+  port: number
+  lastMessage: string
+  lastAt: number
+}
+

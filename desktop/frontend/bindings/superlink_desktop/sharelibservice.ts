@@ -13,6 +13,10 @@ import * as sharelib$0 from "../share_lib/models.js";
 // @ts-ignore: Unused imports
 import * as $models from "./models.js";
 
+export function BuildImagePreview(filePath: string, mimeType: string): $CancellablePromise<string> {
+    return $Call.ByID(2565696910, filePath, mimeType);
+}
+
 export function ConnectClient(endpoint: string): $CancellablePromise<string> {
     return $Call.ByID(298898732, endpoint);
 }
@@ -87,6 +91,10 @@ export function QUICCancelTransfer(transferID: string): $CancellablePromise<bool
 
 export function QUICPing(addr: string, timeoutMs: number): $CancellablePromise<$models.QUICPingResult> {
     return $Call.ByID(3957399225, addr, timeoutMs);
+}
+
+export function QUICSendChat(opts: $models.QUICSendChatOptions): $CancellablePromise<sharelib$0.QUICChatResult> {
+    return $Call.ByID(3607994273, opts);
 }
 
 export function QUICSendClipboard(opts: $models.QUICSendClipboardOptions): $CancellablePromise<string> {

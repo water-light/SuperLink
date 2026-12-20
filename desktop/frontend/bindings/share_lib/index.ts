@@ -3,6 +3,8 @@
 
 export type {
     MDNSDevice,
+    QUICChatEvent,
+    QUICChatResult,
     QUICFileResult,
     QUICSpeedProgress,
     QUICSpeedResult,

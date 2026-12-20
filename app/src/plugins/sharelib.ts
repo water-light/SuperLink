@@ -169,6 +169,29 @@ export interface QUICFileSendResult {
   ok: boolean
 }
 
+export interface QUICChatReceivedEvent {
+  id: string
+  remoteAddr: string
+  senderId: string
+  senderName: string
+  senderPlatform: string
+  content: string
+  contentType: string
+  replyToId?: string
+  replyPreview?: string
+  fileName?: string
+  fileSize?: number
+  mimeType?: string
+  transferId?: string
+  timestampMs: number
+}
+
+export interface QUICChatSendResult {
+  id: string
+  ok: boolean
+  receivedAtMs: number
+}
+
 export interface SystemClipboardChangedEvent {
   text: string
 }
@@ -234,6 +257,17 @@ export interface SharelibPlugin {
     openUrl?: boolean
     autoCopy?: boolean
   }): Promise<{ id: string; addr: string }>
+  quicSendChat(options: {
+    addr: string
+    msgId?: string
+    senderId?: string
+    senderName?: string
+    senderPlatform?: string
+    content: string
+    contentType?: string
+    replyToId?: string
+    replyPreview?: string
+  }): Promise<QUICChatSendResult>
   pickFiles(options?: { mimeType?: string }): Promise<{ files: PickedAndroidFile[] }>
   quicSendFile(options: {
     addr: string
@@ -319,6 +353,10 @@ export interface SharelibPlugin {
   addListener(
     eventName: 'quicTransferProgress',
     listenerFunc: (event: QUICTransferProgressEvent) => void,
+  ): Promise<PluginListenerHandle>
+  addListener(
+    eventName: 'quicChatReceived',
+    listenerFunc: (event: QUICChatReceivedEvent) => void,
   ): Promise<PluginListenerHandle>
 }
 

@@ -26,6 +26,7 @@ func init() {
 	application.RegisterEvent[DesktopClipboardEvent]("clipboard:received")
 	application.RegisterEvent[DesktopFileEvent]("clipboard:file-received")
 	application.RegisterEvent[string]("clipboard:local-changed")
+	application.RegisterEvent[sharelib.QUICChatEvent]("chat:received")
 	application.RegisterEvent[[]string]("files:dropped")
 }
 

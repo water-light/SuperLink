@@ -17,6 +17,7 @@ type mockQUICListener struct {
 	peers    []string
 	msgs     []string
 	clips    []QUICClipboardEvent
+	chats    []QUICChatEvent
 	files    []QUICFileReceivedEvent
 	progress []QUICTransferProgress
 	lastErr  string
@@ -57,6 +58,15 @@ func (l *mockQUICListener) OnTransferProgress(progressJSON string) {
 	if err := json.Unmarshal([]byte(progressJSON), &p); err == nil {
 		l.mu.Lock()
 		l.progress = append(l.progress, p)
+		l.mu.Unlock()
+	}
+}
+
+func (l *mockQUICListener) OnChatReceived(chatJSON string) {
+	var ev QUICChatEvent
+	if err := json.Unmarshal([]byte(chatJSON), &ev); err == nil {
+		l.mu.Lock()
+		l.chats = append(l.chats, ev)
 		l.mu.Unlock()
 	}
 }
@@ -302,3 +312,55 @@ func TestQUICParallelStripedLargeFileTransfer(t *testing.T) {
 		res.ReceivedBytes, res.ElapsedMs, res.AvgMBps, res.AvgMbps, len(cliProg), len(srvProg))
 }
 
+
+func TestQUICChatProtobuf(t *testing.T) {
+	server := NewQUICNode()
+	defer server.Close()
+
+	srvListener := &mockQUICListener{}
+	server.SetListener(srvListener)
+
+	port, err := server.StartServer(0)
+	if err != nil {
+		t.Fatalf("StartServer(0) failed: %v", err)
+	}
+	addr := fmt.Sprintf("127.0.0.1:%d", port)
+
+	client := NewQUICNode()
+	defer client.Close()
+
+	resJSON, err := client.SendChat(
+		addr,
+		"chat-001",
+		"dev-iphone",
+		"iPhone 16",
+		"ios",
+		"你好 SuperLink 🚀 https://example.com",
+		"url",
+		"chat-000",
+		"上一条引用消息",
+	)
+	if err != nil {
+		t.Fatalf("SendChat() failed: %v", err)
+	}
+
+	var res QUICChatResult
+	if err := json.Unmarshal([]byte(resJSON), &res); err != nil {
+		t.Fatalf("unmarshal QUICChatResult failed: %v", err)
+	}
+	if !res.OK || res.ID != "chat-001" || res.ReceivedAtMs <= 0 {
+		t.Fatalf("unexpected QUICChatResult: %+v", res)
+	}
+
+	srvListener.mu.Lock()
+	defer srvListener.mu.Unlock()
+	if len(srvListener.chats) != 1 {
+		t.Fatalf("expected 1 chat event, got %d", len(srvListener.chats))
+	}
+	got := srvListener.chats[0]
+	if got.ID != "chat-001" || got.SenderID != "dev-iphone" || got.SenderName != "iPhone 16" || got.SenderPlatform != "ios" ||
+		got.Content != "你好 SuperLink 🚀 https://example.com" || got.ContentType != "url" ||
+		got.ReplyToID != "chat-000" || got.ReplyPreview != "上一条引用消息" {
+		t.Fatalf("unexpected chat event: %+v", got)
+	}
+}

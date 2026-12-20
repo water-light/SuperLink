@@ -38,6 +38,12 @@ const routes: RouteRecordRaw[] = [
         meta: { title: '设备发现', isRootTab: true, keepAlive: true },
       },
       {
+        path: 'chat',
+        name: 'ChatListView',
+        component: () => import('@/views/chat/ChatListView.vue'),
+        meta: { title: '局域网聊天', isRootTab: true, keepAlive: true },
+      },
+      {
         path: 'clipboard',
         name: 'ClipboardView',
         component: () => import('@/views/clipboard/ClipboardView.vue'),
@@ -54,6 +60,12 @@ const routes: RouteRecordRaw[] = [
   {
     path: '/home',
     redirect: HOME_PATH,
+  },
+  {
+    path: '/chat/:peerId',
+    name: 'ChatDetailView',
+    component: () => import('@/views/chat/ChatDetailView.vue'),
+    meta: { title: '聊天会话', isRootTab: false, keepAlive: false },
   },
   {
     path: '/transfers',
