@@ -54,6 +54,7 @@ export interface CallNetworkStats {
   jitterMs: number | null
   resolution: string
   bitrateKbps: number | null
+  txBitrateKbps: number | null
   audioCodec: string
   videoCodec: string
   qualityTier: QualityTier
@@ -175,6 +176,7 @@ export const useCallStore = defineStore('call', () => {
     jitterMs: null,
     resolution: '',
     bitrateKbps: null,
+    txBitrateKbps: null,
     audioCodec: '',
     videoCodec: '',
     qualityTier: 'high',
@@ -192,6 +194,7 @@ export const useCallStore = defineStore('call', () => {
   let durationTimer: ReturnType<typeof setInterval> | null = null
   let statsTimer: ReturnType<typeof setInterval> | null = null
   let lastBytesReceived = 0
+  let lastBytesSent = 0
   let lastPacketsRecv = 0
   let lastPacketsLost = 0
   let lastStatsTs = 0
@@ -361,6 +364,7 @@ export const useCallStore = defineStore('call', () => {
     remoteStream.value = null
     pendingIce = []
     lastBytesReceived = 0
+    lastBytesSent = 0
     lastPacketsRecv = 0
     lastPacketsLost = 0
     lastStatsTs = 0
@@ -409,6 +413,7 @@ export const useCallStore = defineStore('call', () => {
         jitterMs: null,
         resolution: '',
         bitrateKbps: null,
+        txBitrateKbps: null,
         audioCodec: '',
         videoCodec: '',
         qualityTier: 'high',
@@ -473,6 +478,7 @@ export const useCallStore = defineStore('call', () => {
         availableOutgoingBitrate?: number
       } | null = null
       let bytesRecv = 0
+      let bytesSent = 0
       let packetsRecv = 0
       let packetsLost = 0
       let remoteLossRatio = 0
@@ -528,6 +534,8 @@ export const useCallStore = defineStore('call', () => {
               height = typeof stat.frameHeight === 'number' ? stat.frameHeight : 0
             }
           }
+        } else if (type === 'outbound-rtp') {
+          if (typeof stat.bytesSent === 'number') bytesSent += stat.bytesSent
         } else if (type === 'remote-inbound-rtp') {
           if (typeof stat.fractionLost === 'number' && stat.fractionLost > remoteLossRatio) {
             remoteLossRatio = stat.fractionLost
@@ -536,12 +544,18 @@ export const useCallStore = defineStore('call', () => {
       })
 
       let bitrateKbps = stats.value.bitrateKbps
+      let txBitrateKbps = stats.value.txBitrateKbps
       let packetLossPct = stats.value.packetLossPct
       const now = Date.now()
-      if (lastStatsTs > 0 && bytesRecv >= lastBytesReceived) {
+      if (lastStatsTs > 0) {
         const dtSec = (now - lastStatsTs) / 1000
         if (dtSec > 0.2) {
-          bitrateKbps = Math.round(((bytesRecv - lastBytesReceived) * 8) / dtSec / 1000)
+          if (bytesRecv >= lastBytesReceived) {
+            bitrateKbps = Math.round(((bytesRecv - lastBytesReceived) * 8) / dtSec / 1000)
+          }
+          if (bytesSent >= lastBytesSent) {
+            txBitrateKbps = Math.round(((bytesSent - lastBytesSent) * 8) / dtSec / 1000)
+          }
         }
         const dRecv = Math.max(0, packetsRecv - lastPacketsRecv)
         const dLost = Math.max(0, packetsLost - lastPacketsLost)
@@ -549,6 +563,7 @@ export const useCallStore = defineStore('call', () => {
         packetLossPct = Math.round(Math.max(localLossPct, remoteLossRatio * 100) * 10) / 10
       }
       lastBytesReceived = bytesRecv
+      lastBytesSent = bytesSent
       lastPacketsRecv = packetsRecv
       lastPacketsLost = packetsLost
       lastStatsTs = now
@@ -597,6 +612,7 @@ export const useCallStore = defineStore('call', () => {
             jitterMs: maxJitterMs,
             availableOutgoingKbps: availOutKbps,
             isLan: pathType === 'lan',
+            hasVideo: mediaType.value === 'video',
           },
           qualityMode.value,
         )
@@ -615,6 +631,7 @@ export const useCallStore = defineStore('call', () => {
         jitterMs: maxJitterMs,
         resolution: width > 0 && height > 0 ? `${width}×${height}` : stats.value.resolution,
         bitrateKbps,
+        txBitrateKbps,
         audioCodec: (audioCodecId && codecs.get(audioCodecId)) || stats.value.audioCodec || 'OPUS',
         videoCodec:
           (videoCodecId && codecs.get(videoCodecId)) ||
@@ -637,15 +654,33 @@ export const useCallStore = defineStore('call', () => {
     })
 
     const remote = new MediaStream()
-    remoteStream.value = remote
+
+    const publishRemoteTracks = () => {
+      const tracks = remote.getTracks().filter((t) => t.readyState !== 'ended')
+      remoteStream.value = tracks.length > 0 ? new MediaStream(tracks) : null
+    }
 
     conn.ontrack = (ev) => {
+      const incomingTracks: MediaStreamTrack[] = []
+      if (ev.track) incomingTracks.push(ev.track)
       if (ev.streams && ev.streams[0]) {
-        remoteStream.value = ev.streams[0]
-      } else if (ev.track) {
-        remote.addTrack(ev.track)
-        remoteStream.value = new MediaStream(remote.getTracks())
+        for (const t of ev.streams[0].getTracks()) {
+          if (!incomingTracks.some((x) => x.id === t.id)) {
+            incomingTracks.push(t)
+          }
+        }
       }
+      for (const track of incomingTracks) {
+        if (!remote.getTracks().some((t) => t.id === track.id)) {
+          remote.addTrack(track)
+        }
+        track.onunmute = () => {
+          if (callId.value === currentCallId) {
+            publishRemoteTracks()
+          }
+        }
+      }
+      publishRemoteTracks()
     }
 
     conn.onicecandidate = (ev) => {
@@ -740,7 +775,7 @@ export const useCallStore = defineStore('call', () => {
     videoMuted.value = false
     remoteAudioMuted.value = false
     remoteVideoMuted.value = false
-    speakerOn.value = type === 'video'
+    speakerOn.value = true
     hasConnected = false
 
     try {
@@ -793,7 +828,7 @@ export const useCallStore = defineStore('call', () => {
     const curId = callId.value
     const chosenType = overrideType || mediaType.value
     mediaType.value = chosenType
-    speakerOn.value = chosenType === 'video'
+    speakerOn.value = true
     stopCallTone()
     if (ringTimeout) {
       clearTimeout(ringTimeout)

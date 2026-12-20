@@ -63,12 +63,13 @@ export interface NetworkMetricsSample {
   jitterMs: number | null
   availableOutgoingKbps: number | null
   isLan: boolean
+  hasVideo: boolean
 }
 
 export function evaluateTargetTier(sample: NetworkMetricsSample): QualityTier {
   const rtt = sample.rttMs ?? (sample.isLan ? 15 : 80)
   const loss = sample.packetLossPct
-  const bw = sample.availableOutgoingKbps
+  const bw = sample.hasVideo ? sample.availableOutgoingKbps : null
 
   if (loss >= 8 || rtt >= 280 || (bw !== null && bw > 0 && bw < 350)) {
     return 'low'
@@ -179,8 +180,7 @@ export async function applySenderQualityProfile(
           await sender.setParameters(minimal).catch(() => {})
         }
       } else if (kind === 'audio') {
-        params.encodings[0]!.maxBitrate = profile.audioMaxBitrate
-        await sender.setParameters(params).catch(() => {})
+        continue
       }
     } catch {
       // ignore unsupported setParameters

@@ -97,10 +97,12 @@ async function bindStreams() {
   const local = callStore.localStream
 
   if (remoteAudioRef.value) {
+    remoteAudioRef.value.muted = false
+    remoteAudioRef.value.volume = 1
     if (remoteAudioRef.value.srcObject !== remote) {
       remoteAudioRef.value.srcObject = remote
     }
-    if (remote) {
+    if (remote && remote.getAudioTracks().length > 0) {
       void remoteAudioRef.value.play().catch(() => {})
     }
   }
@@ -142,8 +144,13 @@ watch(
 </script>
 
 <template>
-  <!-- 常驻隐藏音频输出，确保最小化或纯语音模式下声音不中断 -->
-  <audio ref="remoteAudioRef" autoplay playsinline style="display: none" />
+  <!-- 常驻音频输出，避免 display:none 被浏览器节流 -->
+  <audio
+    ref="remoteAudioRef"
+    autoplay
+    playsinline
+    style="position: fixed; top: 0; left: 0; width: 1px; height: 1px; opacity: 0.001; pointer-events: none;"
+  />
 
   <!-- 最小化悬浮胶囊 -->
   <button
@@ -226,9 +233,9 @@ watch(
             <div class="call-qp-val mono">{{ callStore.stats.packetLossPct.toFixed(1) }}%</div>
           </div>
           <div class="call-qp-cell">
-            <div class="call-qp-label">实时码率</div>
+            <div class="call-qp-label">收 / 发码率</div>
             <div class="call-qp-val mono">
-              {{ callStore.stats.bitrateKbps !== null ? `${callStore.stats.bitrateKbps} kbps` : '--' }}
+              {{ `${callStore.stats.bitrateKbps ?? 0}k / ${callStore.stats.txBitrateKbps ?? 0}k` }}
             </div>
           </div>
         </div>

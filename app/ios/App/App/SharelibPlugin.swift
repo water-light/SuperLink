@@ -917,25 +917,11 @@ public class SharelibPlugin: CAPPlugin, CAPBridgedPlugin {
         let active = call.getBool("active") ?? false
         let speaker = call.getBool("speaker") ?? false
         DispatchQueue.main.async {
+            // Keep screen awake during calls. Do NOT reconfigure AVAudioSession in the host app
+            // process while WKWebView WebRTC is active — doing so interrupts WebKit's out-of-process
+            // AudioUnit and causes outbound microphone capture to stall at 0 kbps.
             UIApplication.shared.isIdleTimerDisabled = active
-            let session = AVAudioSession.sharedInstance()
-            do {
-                if active {
-                    var options: AVAudioSession.CategoryOptions = [.allowBluetooth]
-                    if speaker {
-                        options.insert(.defaultToSpeaker)
-                    }
-                    try session.setCategory(.playAndRecord, mode: .voiceChat, options: options)
-                    try session.setActive(true, options: [])
-                    try session.overrideOutputAudioPort(speaker ? .speaker : .none)
-                } else {
-                    try session.overrideOutputAudioPort(.none)
-                    try session.setActive(false, options: [.notifyOthersOnDeactivation])
-                }
-                call.resolve(["ok": true, "active": active, "speaker": speaker])
-            } catch {
-                call.resolve(["ok": false, "error": error.localizedDescription])
-            }
+            call.resolve(["ok": true, "active": active, "speaker": speaker])
         }
     }
 

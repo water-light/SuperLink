@@ -70,12 +70,15 @@ export interface NetworkMetricsSample {
   jitterMs: number | null
   availableOutgoingKbps: number | null
   isLan: boolean
+  hasVideo: boolean
 }
 
 export function evaluateTargetTier(sample: NetworkMetricsSample): QualityTier {
   const rtt = sample.rttMs ?? (sample.isLan ? 15 : 80)
   const loss = sample.packetLossPct
-  const bw = sample.availableOutgoingKbps
+  // Only apply video bandwidth thresholds when video is active; audio-only calls naturally
+  // probe low bandwidth (~32-64 kbps) and should not be downgraded for lacking video throughput.
+  const bw = sample.hasVideo ? sample.availableOutgoingKbps : null
 
   // Severe congestion: prioritize keeping Opus voice intelligible
   if (loss >= 8 || rtt >= 280 || (bw !== null && bw > 0 && bw < 350)) {
@@ -195,8 +198,10 @@ export async function applySenderQualityProfile(
           await sender.setParameters(minimal).catch(() => {})
         }
       } else if (kind === 'audio') {
-        params.encodings[0]!.maxBitrate = profile.audioMaxBitrate
-        await sender.setParameters(params).catch(() => {})
+        // Let WebRTC's native Opus encoder manage bitrate/DTX/FEC automatically.
+        // Calling audioSender.setParameters(maxBitrate) on iOS WKWebView / Chromium 83
+        // can stall outbound Opus packets to 0 kbps.
+        continue
       }
     } catch {
       // Ignore unsupported RTCRtpSender.setParameters on legacy WebViews

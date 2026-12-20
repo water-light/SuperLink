@@ -12,5 +12,8 @@ public class MainActivity extends BridgeActivity {
         registerPlugin(SharelibPlugin.class);
         super.onCreate(savedInstanceState);
         EdgeToEdge.enable(this);
+        if (getBridge() != null && getBridge().getWebView() != null) {
+            getBridge().getWebView().getSettings().setMediaPlaybackRequiresUserGesture(false);
+        }
     }
 }

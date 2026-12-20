@@ -58,10 +58,12 @@ async function bindStreams() {
   const local = callStore.localStream
 
   if (remoteAudioRef.value) {
+    remoteAudioRef.value.muted = false
+    remoteAudioRef.value.volume = 1
     if (remoteAudioRef.value.srcObject !== remote) {
       remoteAudioRef.value.srcObject = remote
     }
-    if (remote) {
+    if (remote && remote.getAudioTracks().length > 0) {
       void remoteAudioRef.value.play().catch(() => {})
     }
   }
@@ -141,8 +143,14 @@ watch(
 </script>
 
 <template>
-  <!-- 常驻隐藏音频播放器：最小化或纯语音模式下保持远程人声持续输出 -->
-  <audio ref="remoteAudioRef" autoplay playsinline class="hidden" />
+  <!-- 常驻音频播放器（不用 display:none，避免 Android WebView 83 挂起音频管线） -->
+  <audio
+    ref="remoteAudioRef"
+    autoplay
+    playsinline
+    webkit-playsinline
+    style="position: fixed; top: 0; left: 0; width: 1px; height: 1px; opacity: 0.001; pointer-events: none;"
+  />
 
   <!-- 最小化悬浮通话胶囊 -->
   <button
@@ -166,6 +174,7 @@ watch(
     v-if="isFullScreen"
     class="fixed top-0 right-0 bottom-0 left-0 w-full h-full z-[95] flex flex-col overflow-hidden text-white select-none"
     style="background: radial-gradient(circle at 50% 24%, #1e293b 0%, #0f172a 52%, #05070d 100%)"
+    @click="bindStreams"
   >
     <!-- 远端全屏视频画布 -->
     <video
@@ -256,15 +265,13 @@ watch(
         </div>
         <div class="py-1.5 px-2 rounded-xl bg-white/[0.06]">
           <div class="text-[10px] text-white/50">
-            {{ isVideoCall && callStore.stats.resolution ? '画质' : '实时码率' }}
+            {{ isVideoCall && callStore.stats.resolution ? '画质' : '收/发码率' }}
           </div>
           <div class="text-xs font-mono font-semibold text-white mt-0.5 truncate">
             {{
               isVideoCall && callStore.stats.resolution
                 ? callStore.stats.resolution
-                : callStore.stats.bitrateKbps !== null
-                  ? `${callStore.stats.bitrateKbps}k`
-                  : '--'
+                : `${callStore.stats.bitrateKbps ?? 0}k / ${callStore.stats.txBitrateKbps ?? 0}k`
             }}
           </div>
         </div>
