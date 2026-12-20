@@ -745,6 +745,9 @@ export const useCallStore = defineStore('call', () => {
       const displayAudioCodec = rawAudioCodec === 'RED' ? 'OPUS' : rawAudioCodec
       const w = Number(s.frameWidth || 0)
       const h = Number(s.frameHeight || 0)
+      if (mediaType.value === 'video' && !remoteVideoMuted.value && w > 0 && h > 0 && !nativeHasRemoteVideo.value) {
+        nativeHasRemoteVideo.value = true
+      }
       stats.value = {
         pathType: classified.pathType,
         pathLabel: classified.pathLabel,

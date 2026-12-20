@@ -365,12 +365,20 @@ public final class NativeWebRTCPlugin: CAPPlugin, CAPBridgedPlugin {
                     call.reject("setRemoteDescription 失败: \(error.localizedDescription)")
                     return
                 }
-                if isOffer {
-                    self?.rtcQueue.async {
-                        self?.attachLocalTracksIfNeeded(isOfferer: false)
+                self?.rtcQueue.async {
+                    guard let self = self else {
                         call.resolve(["ok": true])
+                        return
                     }
-                } else {
+                    if isOffer {
+                        self.attachLocalTracksIfNeeded(isOfferer: false)
+                    }
+                    // Belt-and-suspenders: bind any receiver tracks already present on transceivers
+                    if let curPc = self.peerConnection {
+                        for t in curPc.transceivers {
+                            self.handleRemoteTrack(t.receiver.track)
+                        }
+                    }
                     call.resolve(["ok": true])
                 }
             }
@@ -478,6 +486,10 @@ public final class NativeWebRTCPlugin: CAPPlugin, CAPBridgedPlugin {
                 CATransaction.commit()
             }
             self.remoteVideoView?.isHidden = !(visible && showRemote)
+            if visible && showRemote {
+                self.remoteVideoView?.isEnabled = true
+                self.remoteVideoView?.setNeedsLayout()
+            }
             if let topC = self.localPipTopConstraint {
                 if pipTop > 0 {
                     topC.constant = CGFloat(pipTop)
@@ -573,17 +585,16 @@ public final class NativeWebRTCPlugin: CAPPlugin, CAPBridgedPlugin {
         tracksAttached = false
         lastReportedRemoteSize = .zero
 
-        let rv = remoteVideoTrack
-        remoteVideoTrack = nil
         let lv = localVideoTrack
         localVideoTrack = nil
 
         DispatchQueue.main.async { [weak self] in
             guard let self = self else { return }
             self.videoLayoutVisible = false
-            if let rv = rv, let rView = self.remoteVideoView {
+            if let rv = self.remoteVideoTrack, let rView = self.remoteVideoView {
                 rv.remove(rView)
             }
+            self.remoteVideoTrack = nil
             if let lv = lv, let lView = self.localVideoView {
                 lv.remove(lView)
             }
@@ -1006,16 +1017,25 @@ extension NativeWebRTCPlugin: RTCPeerConnectionDelegate, RTCVideoViewDelegate {
             remoteAudioTrack = audio
             scheduleSpeakerRouteReassert()
         } else if let video = track as? RTCVideoTrack {
-            video.isEnabled = true
-            let alreadyBound = (remoteVideoTrack?.trackId == video.trackId)
-            remoteVideoTrack = video
-            if !alreadyBound {
-                DispatchQueue.main.async { [weak self] in
-                    guard let self = self else { return }
-                    self.ensureVideoUnderlayOnMain()
-                    if let rView = self.remoteVideoView {
-                        video.add(rView)
-                    }
+            // CRITICAL: RTCRtpReceiver.track returns a brand-new ObjC RTCVideoTrack wrapper on every
+            // call, and RTCVideoTrack.dealloc calls RemoveSink() for all attached renderers!
+            // Therefore we MUST manage remoteVideoTrack strictly on the main thread and NEVER replace
+            // an already-bound wrapper with a duplicate wrapper for the same trackId.
+            DispatchQueue.main.async { [weak self] in
+                guard let self = self, !self.activeCallId.isEmpty else { return }
+                if let existing = self.remoteVideoTrack, existing.trackId == video.trackId {
+                    existing.isEnabled = true
+                    return
+                }
+                if let old = self.remoteVideoTrack, let rView = self.remoteVideoView {
+                    old.remove(rView)
+                }
+                video.isEnabled = true
+                self.remoteVideoTrack = video
+                self.ensureVideoUnderlayOnMain()
+                if let rView = self.remoteVideoView {
+                    rView.isEnabled = true
+                    video.add(rView)
                 }
             }
         }
@@ -1031,6 +1051,10 @@ extension NativeWebRTCPlugin: RTCPeerConnectionDelegate, RTCVideoViewDelegate {
 
     public func videoView(_ videoView: RTCVideoRenderer, didChangeVideoSize size: CGSize) {
         guard size.width > 0 && size.height > 0, !activeCallId.isEmpty else { return }
+        if videoLayoutVisible {
+            remoteVideoView?.isHidden = false
+            remoteVideoView?.isEnabled = true
+        }
         if size == lastReportedRemoteSize { return }
         lastReportedRemoteSize = size
         notifyListeners("remoteVideoState", data: [
