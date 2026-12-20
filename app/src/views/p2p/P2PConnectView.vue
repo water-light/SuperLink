@@ -147,9 +147,9 @@ async function gatherMyTicket() {
     gatherResult.value = res
     if (res.token) {
       qrDataUrl.value = await QRCode.toDataURL(res.token, {
-        width: 240,
-        margin: 1,
-        errorCorrectionLevel: 'M',
+        width: 280,
+        margin: 2,
+        errorCorrectionLevel: 'L',
         color: {
           dark: '#0f172a',
           light: '#ffffff',
@@ -224,7 +224,36 @@ async function pasteClipboard() {
   }
 }
 
-function triggerQrPhotoScan() {
+async function triggerQrScan() {
+  if (decodingQr.value) return
+  if (Capacitor.isNativePlatform()) {
+    decodingQr.value = true
+    try {
+      const res = await Sharelib.scanQrCode()
+      if (res.cancelled || !res.text?.trim()) {
+        return
+      }
+      const scanned = res.text.trim()
+      activeMode.value = 'connect'
+      remoteInput.value = scanned
+      try {
+        const ticket = await Sharelib.p2pParseTicket({ token: scanned })
+        parsedRemote.value = ticket
+        parseError.value = ''
+        uiStore.showToast(`已识别 ${ticket.name}，正在发起直连…`)
+        void handleConnect('connect')
+      } catch (err) {
+        parsedRemote.value = null
+        parseError.value = err instanceof Error ? err.message : '二维码不是有效的 SuperLink 口令'
+      }
+    } catch (err) {
+      uiStore.showToast(`扫码失败: ${err instanceof Error ? err.message : String(err)}`)
+    } finally {
+      decodingQr.value = false
+    }
+    return
+  }
+  // Web 浏览器调试兜底：使用图片文件解码
   qrFileInputRef.value?.click()
 }
 
@@ -342,15 +371,26 @@ onUnmounted(() => {
         <k-navbar-back-link text="返回" @click="router.back()" />
       </template>
       <template #right>
-        <button
-          type="button"
-          aria-label="重新探测网络"
-          class="sl-navbar-btn"
-          :disabled="gathering"
-          @click="gatherMyTicket"
-        >
-          <RefreshCw class="w-4 h-4" :class="gathering ? 'animate-spin' : ''" />
-        </button>
+        <div class="flex items-center space-x-2 pr-1">
+          <button
+            type="button"
+            aria-label="扫一扫二维码"
+            class="sl-navbar-btn"
+            :disabled="decodingQr"
+            @click="triggerQrScan"
+          >
+            <Camera class="w-4 h-4" />
+          </button>
+          <button
+            type="button"
+            aria-label="重新探测网络"
+            class="sl-navbar-btn"
+            :disabled="gathering"
+            @click="gatherMyTicket"
+          >
+            <RefreshCw class="w-4 h-4" :class="gathering ? 'animate-spin' : ''" />
+          </button>
+        </div>
       </template>
     </k-navbar>
 
@@ -529,13 +569,13 @@ onUnmounted(() => {
           <div class="grid grid-cols-2 gap-2.5">
             <button
               type="button"
-              class="flex items-center justify-center gap-1.5 py-2.5 rounded-xl bg-primary/12 text-primary text-[13px] font-semibold active:scale-[0.98] transition-transform"
+              class="flex items-center justify-center gap-1.5 py-2.5 rounded-xl bg-primary text-white text-[13px] font-semibold active:scale-[0.98] transition-transform shadow-sm"
               :disabled="decodingQr"
-              @click="triggerQrPhotoScan"
+              @click="triggerQrScan"
             >
               <Loader2 v-if="decodingQr" class="w-4 h-4 animate-spin" />
               <Camera v-else class="w-4 h-4" />
-              <span>{{ decodingQr ? '识别中…' : '拍照 / 相册扫码' }}</span>
+              <span>{{ decodingQr ? '扫码中…' : '扫一扫 / 相册识别' }}</span>
             </button>
             <button
               type="button"

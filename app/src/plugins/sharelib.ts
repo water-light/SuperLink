@@ -363,6 +363,7 @@ export interface SharelibPlugin {
   p2pParseTicket(options: { token: string }): Promise<P2PTicket>
   p2pConnect(options: { remoteToken: string; timeoutMs?: number }): Promise<P2PConnectResult>
   p2pPunch(options: { remoteToken: string; durationMs?: number }): Promise<P2PConnectResult>
+  scanQrCode(): Promise<{ text: string; cancelled: boolean }>
 
   addListener(
     eventName: 'message',

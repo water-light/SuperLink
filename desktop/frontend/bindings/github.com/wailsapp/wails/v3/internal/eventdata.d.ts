@@ -19,7 +19,7 @@ declare module "@wailsio/runtime" {
             "clipboard:file-received": main$0.DesktopFileEvent;
             "clipboard:local-changed": string;
             "clipboard:received": main$0.DesktopClipboardEvent;
-            "files:dropped": string[];
+            "files:dropped": string[] | null;
             "mdns:device-found": sharelib$0.MDNSDevice;
             "mdns:device-lost": string;
             "mdns:error": main$0.SharelibErrorEvent;

@@ -614,6 +614,37 @@ public class SharelibPlugin extends Plugin {
         call.resolve(ret);
     }
 
+    @PluginMethod
+    public void scanQrCode(PluginCall call) {
+        Context ctx = getContext();
+        if (ctx == null) {
+            call.reject("Android Context 不可用");
+            return;
+        }
+        Intent intent = new Intent(ctx, QRScannerActivity.class);
+        startActivityForResult(call, intent, "handleQrScanResult");
+    }
+
+    @ActivityCallback
+    private void handleQrScanResult(PluginCall call, ActivityResult result) {
+        if (call == null) {
+            return;
+        }
+        JSObject ret = new JSObject();
+        if (result.getResultCode() == Activity.RESULT_OK && result.getData() != null) {
+            String text = result.getData().getStringExtra(QRScannerActivity.EXTRA_QR_TEXT);
+            if (text != null && !text.trim().isEmpty()) {
+                ret.put("text", text.trim());
+                ret.put("cancelled", false);
+                call.resolve(ret);
+                return;
+            }
+        }
+        ret.put("text", "");
+        ret.put("cancelled", true);
+        call.resolve(ret);
+    }
+
     private JSObject describeUri(@NonNull Context ctx, @NonNull Uri uri) {
         ContentResolver cr = ctx.getContentResolver();
         String name = "";

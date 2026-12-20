@@ -1,6 +1,9 @@
 import Foundation
 import Darwin
 import UIKit
+import AVFoundation
+import PhotosUI
+import Vision
 import UniformTypeIdentifiers
 import Capacitor
 import Sharelib
@@ -36,6 +39,7 @@ public class SharelibPlugin: CAPPlugin, CAPBridgedPlugin {
         CAPPluginMethod(name: "p2pParseTicket", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "p2pConnect", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "p2pPunch", returnType: CAPPluginReturnPromise),
+        CAPPluginMethod(name: "scanQrCode", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "setClipboardAutoSync", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "getSystemClipboard", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "setSystemClipboard", returnType: CAPPluginReturnPromise),
@@ -855,6 +859,25 @@ public class SharelibPlugin: CAPPlugin, CAPBridgedPlugin {
         }
     }
 
+    @objc func scanQrCode(_ call: CAPPluginCall) {
+        DispatchQueue.main.async { [weak self] in
+            guard let self = self, let rootVC = self.bridge?.viewController else {
+                call.reject("视图控制器不可用")
+                return
+            }
+            let presenter = Self.topMostViewController(from: rootVC)
+            let scanner = SuperLinkQRScannerViewController { scannedText in
+                if let text = scannedText, !text.isEmpty {
+                    call.resolve(["text": text, "cancelled": false])
+                } else {
+                    call.resolve(["text": "", "cancelled": true])
+                }
+            }
+            scanner.modalPresentationStyle = .fullScreen
+            presenter.present(scanner, animated: true)
+        }
+    }
+
     // MARK: - Native System Clipboard, URL Opener, File Picker & File Viewer
 
     @objc func setClipboardAutoSync(_ call: CAPPluginCall) {
@@ -1282,5 +1305,367 @@ private final class SpeedListenerBridge: NSObject, SharelibQUICSpeedListenerProt
     func onProgress(_ progressJSON: String?) {
         guard let ev = SharelibPlugin.parseJSONObject(progressJSON) else { return }
         plugin?.notifyListeners("quicSpeedProgress", data: ev)
+    }
+}
+
+// MARK: - Native Full-Screen QR Code Scanner (AVFoundation + Vision + PHPicker)
+
+private final class SuperLinkQRScannerViewController: UIViewController, AVCaptureMetadataOutputObjectsDelegate, PHPickerViewControllerDelegate {
+    private let onFinish: (String?) -> Void
+    private var didFinish = false
+
+    private let session = AVCaptureSession()
+    private let sessionQueue = DispatchQueue(label: "com.superlink.qr.session")
+    private var previewLayer: AVCaptureVideoPreviewLayer?
+    private var torchEnabled = false
+
+    private let overlayLayer = CAShapeLayer()
+    private let borderLayer = CAShapeLayer()
+    private let scanLine = UIView()
+    private let statusLabel = UILabel()
+    private let torchButton = UIButton(type: .system)
+
+    init(onFinish: @escaping (String?) -> Void) {
+        self.onFinish = onFinish
+        super.init(nibName: nil, bundle: nil)
+    }
+
+    required init?(coder: NSCoder) {
+        fatalError("init(coder:) has not been implemented")
+    }
+
+    override var preferredStatusBarStyle: UIStatusBarStyle { .lightContent }
+
+    override func viewDidLoad() {
+        super.viewDidLoad()
+        view.backgroundColor = .black
+        setupOverlayUI()
+        checkCameraPermissionAndStart()
+    }
+
+    override func viewDidLayoutSubviews() {
+        super.viewDidLayoutSubviews()
+        previewLayer?.frame = view.bounds
+        updateCutoutFrame()
+    }
+
+    override func viewWillDisappear(_ animated: Bool) {
+        super.viewWillDisappear(animated)
+        stopSession()
+    }
+
+    private func setupOverlayUI() {
+        overlayLayer.fillRule = .evenOdd
+        overlayLayer.fillColor = UIColor.black.withAlphaComponent(0.56).cgColor
+        view.layer.addSublayer(overlayLayer)
+
+        borderLayer.strokeColor = UIColor(red: 0.0, green: 0.48, blue: 1.0, alpha: 1.0).cgColor
+        borderLayer.fillColor = UIColor.clear.cgColor
+        borderLayer.lineWidth = 3.0
+        borderLayer.lineCap = .round
+        view.layer.addSublayer(borderLayer)
+
+        scanLine.backgroundColor = UIColor(red: 0.2, green: 0.65, blue: 1.0, alpha: 0.9)
+        scanLine.layer.cornerRadius = 1.5
+        scanLine.layer.shadowColor = UIColor(red: 0.0, green: 0.55, blue: 1.0, alpha: 1.0).cgColor
+        scanLine.layer.shadowOpacity = 0.9
+        scanLine.layer.shadowRadius = 6
+        scanLine.layer.shadowOffset = .zero
+        view.addSubview(scanLine)
+
+        let closeBtn = makePillButton(title: "关闭", systemImage: "xmark")
+        closeBtn.addTarget(self, action: #selector(handleClose), for: .touchUpInside)
+
+        torchButton.setImage(UIImage(systemName: "bolt.slash.fill"), for: .normal)
+        torchButton.setTitle(" 手电筒", for: .normal)
+        stylePillButton(torchButton)
+        torchButton.addTarget(self, action: #selector(handleToggleTorch), for: .touchUpInside)
+
+        let albumBtn = makePillButton(title: "相册", systemImage: "photo.on.rectangle")
+        albumBtn.addTarget(self, action: #selector(handleOpenAlbum), for: .touchUpInside)
+
+        let topBar = UIStackView(arrangedSubviews: [closeBtn, UIView(), torchButton, albumBtn])
+        topBar.axis = .horizontal
+        topBar.alignment = .center
+        topBar.spacing = 10
+        topBar.translatesAutoresizingMaskIntoConstraints = false
+        view.addSubview(topBar)
+
+        statusLabel.text = "将 SuperLink P2P 二维码放入框内，自动扫码直连"
+        statusLabel.textColor = UIColor.white.withAlphaComponent(0.92)
+        statusLabel.font = UIFont.systemFont(ofSize: 13.5, weight: .medium)
+        statusLabel.textAlignment = .center
+        statusLabel.numberOfLines = 2
+        statusLabel.translatesAutoresizingMaskIntoConstraints = false
+        view.addSubview(statusLabel)
+
+        NSLayoutConstraint.activate([
+            topBar.topAnchor.constraint(equalTo: view.safeAreaLayoutGuide.topAnchor, constant: 12),
+            topBar.leadingAnchor.constraint(equalTo: view.leadingAnchor, constant: 16),
+            topBar.trailingAnchor.constraint(equalTo: view.trailingAnchor, constant: -16),
+
+            statusLabel.leadingAnchor.constraint(equalTo: view.leadingAnchor, constant: 24),
+            statusLabel.trailingAnchor.constraint(equalTo: view.trailingAnchor, constant: -24),
+            statusLabel.bottomAnchor.constraint(equalTo: view.safeAreaLayoutGuide.bottomAnchor, constant: -44)
+        ])
+    }
+
+    private func makePillButton(title: String, systemImage: String) -> UIButton {
+        let btn = UIButton(type: .system)
+        btn.setImage(UIImage(systemName: systemImage), for: .normal)
+        btn.setTitle(" \(title)", for: .normal)
+        stylePillButton(btn)
+        return btn
+    }
+
+    private func stylePillButton(_ btn: UIButton) {
+        btn.tintColor = .white
+        btn.setTitleColor(.white, for: .normal)
+        btn.titleLabel?.font = UIFont.systemFont(ofSize: 13, weight: .semibold)
+        btn.backgroundColor = UIColor.black.withAlphaComponent(0.48)
+        btn.layer.cornerRadius = 18
+        btn.contentEdgeInsets = UIEdgeInsets(top: 8, left: 13, bottom: 8, right: 13)
+    }
+
+    private func scanBoxRect() -> CGRect {
+        let side = min(view.bounds.width - 76, 270)
+        return CGRect(
+            x: (view.bounds.width - side) / 2,
+            y: (view.bounds.height - side) / 2 - 20,
+            width: side,
+            height: side
+        )
+    }
+
+    private func updateCutoutFrame() {
+        let box = scanBoxRect()
+        let full = UIBezierPath(rect: view.bounds)
+        let hole = UIBezierPath(roundedRect: box, cornerRadius: 20)
+        full.append(hole)
+        overlayLayer.path = full.cgPath
+
+        // Draw 4 crisp corner brackets
+        let corner: CGFloat = 26
+        let corners = UIBezierPath()
+        // Top-left
+        corners.move(to: CGPoint(x: box.minX, y: box.minY + corner))
+        corners.addLine(to: CGPoint(x: box.minX, y: box.minY + 12))
+        corners.addQuadCurve(to: CGPoint(x: box.minX + 12, y: box.minY), controlPoint: CGPoint(x: box.minX, y: box.minY))
+        corners.addLine(to: CGPoint(x: box.minX + corner, y: box.minY))
+        // Top-right
+        corners.move(to: CGPoint(x: box.maxX - corner, y: box.minY))
+        corners.addLine(to: CGPoint(x: box.maxX - 12, y: box.minY))
+        corners.addQuadCurve(to: CGPoint(x: box.maxX, y: box.minY + 12), controlPoint: CGPoint(x: box.maxX, y: box.minY))
+        corners.addLine(to: CGPoint(x: box.maxX, y: box.minY + corner))
+        // Bottom-right
+        corners.move(to: CGPoint(x: box.maxX, y: box.maxY - corner))
+        corners.addLine(to: CGPoint(x: box.maxX, y: box.maxY - 12))
+        corners.addQuadCurve(to: CGPoint(x: box.maxX - 12, y: box.maxY), controlPoint: CGPoint(x: box.maxX, y: box.maxY))
+        corners.addLine(to: CGPoint(x: box.maxX - corner, y: box.maxY))
+        // Bottom-left
+        corners.move(to: CGPoint(x: box.minX + corner, y: box.maxY))
+        corners.addLine(to: CGPoint(x: box.minX + 12, y: box.maxY))
+        corners.addQuadCurve(to: CGPoint(x: box.minX, y: box.maxY - 12), controlPoint: CGPoint(x: box.minX, y: box.maxY))
+        corners.addLine(to: CGPoint(x: box.minX, y: box.maxY - corner))
+        borderLayer.path = corners.cgPath
+
+        scanLine.layer.removeAllAnimations()
+        scanLine.frame = CGRect(x: box.minX + 16, y: box.minY + 14, width: box.width - 32, height: 3)
+        UIView.animate(
+            withDuration: 2.0,
+            delay: 0,
+            options: [.repeat, .autoreverse, .curveEaseInOut],
+            animations: {
+                self.scanLine.frame.origin.y = box.maxY - 17
+            }
+        )
+    }
+
+    private func checkCameraPermissionAndStart() {
+        switch AVCaptureDevice.authorizationStatus(for: .video) {
+        case .authorized:
+            startCameraSession()
+        case .notDetermined:
+            AVCaptureDevice.requestAccess(for: .video) { [weak self] granted in
+                DispatchQueue.main.async {
+                    if granted {
+                        self?.startCameraSession()
+                    } else {
+                        self?.statusLabel.text = "未授予相机权限，可点击右上角「相册」选择二维码图片"
+                    }
+                }
+            }
+        default:
+            statusLabel.text = "请在系统设置中允许 SuperLink 使用相机，或点击右上角「相册」识别"
+        }
+    }
+
+    private func startCameraSession() {
+        sessionQueue.async { [weak self] in
+            guard let self = self else { return }
+            guard let device = AVCaptureDevice.default(for: .video),
+                  let input = try? AVCaptureDeviceInput(device: device) else {
+                DispatchQueue.main.async {
+                    self.statusLabel.text = "当前设备相机不可用，请点击右上角「相册」选择二维码图片"
+                }
+                return
+            }
+
+            self.session.beginConfiguration()
+            if self.session.canSetSessionPreset(.high) {
+                self.session.sessionPreset = .high
+            }
+            if self.session.canAddInput(input) {
+                self.session.addInput(input)
+            }
+            let output = AVCaptureMetadataOutput()
+            if self.session.canAddOutput(output) {
+                self.session.addOutput(output)
+                output.setMetadataObjectsDelegate(self, queue: DispatchQueue.main)
+                if output.availableMetadataObjectTypes.contains(.qr) {
+                    output.metadataObjectTypes = [.qr]
+                }
+            }
+            self.session.commitConfiguration()
+
+            if device.isFocusModeSupported(.continuousAutoFocus) {
+                try? device.lockForConfiguration()
+                device.focusMode = .continuousAutoFocus
+                device.unlockForConfiguration()
+            }
+
+            DispatchQueue.main.async {
+                let layer = AVCaptureVideoPreviewLayer(session: self.session)
+                layer.videoGravity = .resizeAspectFill
+                layer.frame = self.view.bounds
+                self.view.layer.insertSublayer(layer, at: 0)
+                self.previewLayer = layer
+            }
+
+            self.session.startRunning()
+        }
+    }
+
+    private func stopSession() {
+        sessionQueue.async { [weak self] in
+            guard let self = self else { return }
+            if self.session.isRunning {
+                self.session.stopRunning()
+            }
+        }
+    }
+
+    private func finish(with text: String?) {
+        guard !didFinish else { return }
+        didFinish = true
+        stopSession()
+        if text != nil {
+            let gen = UINotificationFeedbackGenerator()
+            gen.notificationOccurred(.success)
+        }
+        dismiss(animated: true) { [onFinish] in
+            onFinish(text)
+        }
+    }
+
+    @objc private func handleClose() {
+        finish(with: nil)
+    }
+
+    @objc private func handleToggleTorch() {
+        guard let device = AVCaptureDevice.default(for: .video), device.hasTorch else { return }
+        do {
+            try device.lockForConfiguration()
+            torchEnabled.toggle()
+            device.torchMode = torchEnabled ? .on : .off
+            device.unlockForConfiguration()
+            torchButton.setImage(
+                UIImage(systemName: torchEnabled ? "bolt.fill" : "bolt.slash.fill"),
+                for: .normal
+            )
+        } catch {
+            // ignore torch error
+        }
+    }
+
+    @objc private func handleOpenAlbum() {
+        var config = PHPickerConfiguration(photoLibrary: .shared())
+        config.selectionLimit = 1
+        config.filter = .images
+        let picker = PHPickerViewController(configuration: config)
+        picker.delegate = self
+        present(picker, animated: true)
+    }
+
+    func metadataOutput(
+        _ output: AVCaptureMetadataOutput,
+        didOutput metadataObjects: [AVMetadataObject],
+        from connection: AVCaptureConnection
+    ) {
+        for obj in metadataObjects {
+            if let readable = obj as? AVMetadataMachineReadableCodeObject,
+               readable.type == .qr,
+               let value = readable.stringValue?.trimmingCharacters(in: .whitespacesAndNewlines),
+               !value.isEmpty {
+                finish(with: value)
+                return
+            }
+        }
+    }
+
+    func picker(_ picker: PHPickerViewController, didFinishPicking results: [PHPickerResult]) {
+        picker.dismiss(animated: true)
+        guard let item = results.first?.itemProvider, item.canLoadObject(ofClass: UIImage.self) else {
+            return
+        }
+        statusLabel.text = "正在识别相册二维码…"
+        item.loadObject(ofClass: UIImage.self) { [weak self] object, _ in
+            guard let self = self, let image = object as? UIImage else {
+                DispatchQueue.main.async {
+                    self?.statusLabel.text = "图片读取失败，请重试"
+                }
+                return
+            }
+            let decoded = Self.decodeQRCode(from: image)
+            DispatchQueue.main.async {
+                if let text = decoded, !text.isEmpty {
+                    self.finish(with: text)
+                } else {
+                    self.statusLabel.text = "未在图片中识别到二维码，请换一张更清晰的图片"
+                }
+            }
+        }
+    }
+
+    private static func decodeQRCode(from image: UIImage) -> String? {
+        if let cgImage = image.cgImage {
+            let request = VNDetectBarcodesRequest()
+            request.symbologies = [.qr]
+            let handler = VNImageRequestHandler(cgImage: cgImage, options: [:])
+            if (try? handler.perform([request])) != nil,
+               let results = request.results {
+                for obs in results {
+                    if let payload = obs.payloadStringValue?.trimmingCharacters(in: .whitespacesAndNewlines),
+                       !payload.isEmpty {
+                        return payload
+                    }
+                }
+            }
+        }
+        // Fallback to CoreImage CIDetector
+        if let ciImage = CIImage(image: image),
+           let detector = CIDetector(
+               ofType: CIDetectorTypeQRCode,
+               context: nil,
+               options: [CIDetectorAccuracy: CIDetectorAccuracyHigh]
+           ),
+           let features = detector.features(in: ciImage) as? [CIQRCodeFeature] {
+            for f in features {
+                if let msg = f.messageString?.trimmingCharacters(in: .whitespacesAndNewlines), !msg.isEmpty {
+                    return msg
+                }
+            }
+        }
+        return nil
     }
 }

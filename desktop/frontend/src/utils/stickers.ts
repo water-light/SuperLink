@@ -198,3 +198,4 @@ export async function encodeImageFileToStickerDataUrl(file: File): Promise<strin
     URL.revokeObjectURL(objectUrl)
   }
 }
+

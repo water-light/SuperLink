@@ -130,9 +130,9 @@ async function gatherMyTicket() {
     gatherResult.value = res
     if (res.token) {
       qrDataUrl.value = await QRCode.toDataURL(res.token, {
-        width: 240,
-        margin: 1,
-        errorCorrectionLevel: 'M',
+        width: 280,
+        margin: 2,
+        errorCorrectionLevel: 'L',
         color: {
           dark: '#0f172a',
           light: '#ffffff',
