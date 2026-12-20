@@ -7,6 +7,13 @@ import { formatHostPort, useDeviceStore } from '@/stores/device'
 import { useChatStore } from '@/stores/chat'
 import { useUiStore } from '@/stores/ui'
 import {
+  AdaptiveQualityController,
+  applySenderQualityProfile,
+  QUALITY_PROFILES,
+  type QualityMode,
+  type QualityTier,
+} from '@/utils/callAdaptive'
+import {
   playCallConnectedCue,
   playCallEndedCue,
   startIncomingRingtone,
@@ -43,8 +50,14 @@ export interface CallNetworkStats {
   pathType: CallPathType
   pathLabel: string
   rttMs: number | null
+  packetLossPct: number
+  jitterMs: number | null
   resolution: string
   bitrateKbps: number | null
+  audioCodec: string
+  videoCodec: string
+  qualityTier: QualityTier
+  qualityLabel: string
 }
 
 export interface CustomRelayConfig {
@@ -158,11 +171,19 @@ export const useCallStore = defineStore('call', () => {
     pathType: 'unknown',
     pathLabel: '准备连接',
     rttMs: null,
+    packetLossPct: 0,
+    jitterMs: null,
     resolution: '',
     bitrateKbps: null,
+    audioCodec: '',
+    videoCodec: '',
+    qualityTier: 'high',
+    qualityLabel: QUALITY_PROFILES.high.shortLabel,
   })
+  const qualityMode = ref<QualityMode>('auto')
   const relayConfig = ref<CustomRelayConfig>(loadRelayConfig())
 
+  const adaptiveCtrl = new AdaptiveQualityController()
   let pc: RTCPeerConnection | null = null
   let pendingIce: RTCIceCandidateInit[] = []
   let ringTimeout: ReturnType<typeof setTimeout> | null = null
@@ -171,8 +192,11 @@ export const useCallStore = defineStore('call', () => {
   let durationTimer: ReturnType<typeof setInterval> | null = null
   let statsTimer: ReturnType<typeof setInterval> | null = null
   let lastBytesReceived = 0
+  let lastPacketsRecv = 0
+  let lastPacketsLost = 0
   let lastStatsTs = 0
   let hasConnected = false
+  let initialProfileApplied = false
 
   const isInCall = computed(() => phase.value !== 'idle' && phase.value !== 'ended')
   const formattedDuration = computed(() => formatDuration(durationSeconds.value))
@@ -337,7 +361,11 @@ export const useCallStore = defineStore('call', () => {
     remoteStream.value = null
     pendingIce = []
     lastBytesReceived = 0
+    lastPacketsRecv = 0
+    lastPacketsLost = 0
     lastStatsTs = 0
+    initialProfileApplied = false
+    adaptiveCtrl.reset('high')
   }
 
   function recordCallHistory(summary: string) {
@@ -377,10 +405,36 @@ export const useCallStore = defineStore('call', () => {
         pathType: 'unknown',
         pathLabel: '准备连接',
         rttMs: null,
+        packetLossPct: 0,
+        jitterMs: null,
         resolution: '',
         bitrateKbps: null,
+        audioCodec: '',
+        videoCodec: '',
+        qualityTier: 'high',
+        qualityLabel: QUALITY_PROFILES.high.shortLabel,
       }
+      qualityMode.value = 'auto'
     }, 1500)
+  }
+
+  function setQualityMode(mode: QualityMode) {
+    qualityMode.value = mode
+    const targetTier: QualityTier = mode === 'auto' ? adaptiveCtrl.tier : mode
+    adaptiveCtrl.reset(targetTier)
+    const prof = QUALITY_PROFILES[targetTier]
+    stats.value = {
+      ...stats.value,
+      qualityTier: targetTier,
+      qualityLabel: prof.shortLabel,
+    }
+    if (pc) {
+      void applySenderQualityProfile(pc, prof)
+    }
+    uiStore.showToast(
+      mode === 'auto' ? '已切换为智能自适应音画质' : `已切换为${prof.label}模式`,
+      1800,
+    )
   }
 
   function startConnectedTimers() {
@@ -411,18 +465,30 @@ export const useCallStore = defineStore('call', () => {
     try {
       const report = await pc.getStats()
       const candidates = new Map<string, { candidateType?: string; address?: string; ip?: string }>()
+      const codecs = new Map<string, string>()
       let activePair: {
         localCandidateId?: string
         remoteCandidateId?: string
         currentRoundTripTime?: number
+        availableOutgoingBitrate?: number
       } | null = null
       let bytesRecv = 0
+      let packetsRecv = 0
+      let packetsLost = 0
+      let remoteLossRatio = 0
+      let maxJitterMs: number | null = null
       let width = 0
       let height = 0
+      let audioCodecId = ''
+      let videoCodecId = ''
 
       report.forEach((stat: Record<string, unknown>) => {
         const type = String(stat.type || '')
-        if (type === 'local-candidate' || type === 'remote-candidate') {
+        if (type === 'codec') {
+          const mime = String(stat.mimeType || '')
+          const shortName = mime.includes('/') ? mime.split('/')[1]!.toUpperCase() : mime.toUpperCase()
+          if (shortName) codecs.set(String(stat.id || ''), shortName)
+        } else if (type === 'local-candidate' || type === 'remote-candidate') {
           candidates.set(String(stat.id || ''), {
             candidateType: String(stat.candidateType || ''),
             address: String(stat.address || stat.ip || ''),
@@ -436,51 +502,126 @@ export const useCallStore = defineStore('call', () => {
                 typeof stat.currentRoundTripTime === 'number'
                   ? stat.currentRoundTripTime
                   : undefined,
+              availableOutgoingBitrate:
+                typeof stat.availableOutgoingBitrate === 'number'
+                  ? stat.availableOutgoingBitrate
+                  : undefined,
             }
           }
         } else if (type === 'inbound-rtp') {
-          if (typeof stat.bytesReceived === 'number') {
-            bytesRecv += stat.bytesReceived
+          if (typeof stat.bytesReceived === 'number') bytesRecv += stat.bytesReceived
+          if (typeof stat.packetsReceived === 'number') packetsRecv += stat.packetsReceived
+          if (typeof stat.packetsLost === 'number' && stat.packetsLost > 0) {
+            packetsLost += stat.packetsLost
           }
-          if (stat.kind === 'video' || stat.mediaType === 'video') {
+          if (typeof stat.jitter === 'number') {
+            const jm = Math.round(stat.jitter * 1000)
+            maxJitterMs = maxJitterMs === null ? jm : Math.max(maxJitterMs, jm)
+          }
+          const kind = String(stat.kind || stat.mediaType || '')
+          if (kind === 'audio' && typeof stat.codecId === 'string') {
+            audioCodecId = stat.codecId
+          } else if (kind === 'video') {
+            if (typeof stat.codecId === 'string') videoCodecId = stat.codecId
             if (typeof stat.frameWidth === 'number' && stat.frameWidth > 0) {
               width = stat.frameWidth
               height = typeof stat.frameHeight === 'number' ? stat.frameHeight : 0
             }
           }
+        } else if (type === 'remote-inbound-rtp') {
+          if (typeof stat.fractionLost === 'number' && stat.fractionLost > remoteLossRatio) {
+            remoteLossRatio = stat.fractionLost
+          }
         }
       })
 
       let bitrateKbps = stats.value.bitrateKbps
+      let packetLossPct = stats.value.packetLossPct
       const now = Date.now()
       if (lastStatsTs > 0 && bytesRecv >= lastBytesReceived) {
         const dtSec = (now - lastStatsTs) / 1000
         if (dtSec > 0.2) {
           bitrateKbps = Math.round(((bytesRecv - lastBytesReceived) * 8) / dtSec / 1000)
         }
+        const dRecv = Math.max(0, packetsRecv - lastPacketsRecv)
+        const dLost = Math.max(0, packetsLost - lastPacketsLost)
+        const localLossPct = dRecv + dLost > 0 ? (dLost / (dRecv + dLost)) * 100 : 0
+        packetLossPct = Math.round(Math.max(localLossPct, remoteLossRatio * 100) * 10) / 10
       }
       lastBytesReceived = bytesRecv
+      lastPacketsRecv = packetsRecv
+      lastPacketsLost = packetsLost
       lastStatsTs = now
+
+      let pathType = stats.value.pathType
+      let pathLabel = stats.value.pathLabel
+      let rttMs = stats.value.rttMs
+      let availOutKbps: number | null = null
 
       if (activePair) {
         const pair = activePair as {
           localCandidateId?: string
           remoteCandidateId?: string
           currentRoundTripTime?: number
+          availableOutgoingBitrate?: number
         }
         const loc = pair.localCandidateId ? candidates.get(pair.localCandidateId) : undefined
         const rem = pair.remoteCandidateId ? candidates.get(pair.remoteCandidateId) : undefined
         const classified = classifyCandidatePath(loc?.candidateType, rem?.candidateType, rem?.address)
-        stats.value = {
-          pathType: classified.pathType,
-          pathLabel: classified.pathLabel,
-          rttMs:
-            typeof pair.currentRoundTripTime === 'number'
-              ? Math.max(1, Math.round(pair.currentRoundTripTime * 1000))
-              : stats.value.rttMs,
-          resolution: width > 0 && height > 0 ? `${width}×${height}` : stats.value.resolution,
-          bitrateKbps,
+        pathType = classified.pathType
+        pathLabel = classified.pathLabel
+        if (typeof pair.currentRoundTripTime === 'number') {
+          rttMs = Math.max(1, Math.round(pair.currentRoundTripTime * 1000))
         }
+        if (typeof pair.availableOutgoingBitrate === 'number' && pair.availableOutgoingBitrate > 0) {
+          availOutKbps = Math.round(pair.availableOutgoingBitrate / 1000)
+        }
+      }
+
+      // First connected tick: jump straight to LAN ultra or P2P high
+      if (!initialProfileApplied) {
+        initialProfileApplied = true
+        const startTier: QualityTier =
+          qualityMode.value !== 'auto'
+            ? qualityMode.value
+            : pathType === 'lan'
+              ? 'ultra'
+              : 'high'
+        adaptiveCtrl.reset(startTier)
+        void applySenderQualityProfile(pc, QUALITY_PROFILES[startTier])
+      } else {
+        const decision = adaptiveCtrl.step(
+          {
+            rttMs,
+            packetLossPct,
+            jitterMs: maxJitterMs,
+            availableOutgoingKbps: availOutKbps,
+            isLan: pathType === 'lan',
+          },
+          qualityMode.value,
+        )
+        if (decision.changed) {
+          const prof = QUALITY_PROFILES[decision.tier]
+          void applySenderQualityProfile(pc, prof)
+        }
+      }
+
+      const activeTier = adaptiveCtrl.tier
+      stats.value = {
+        pathType,
+        pathLabel,
+        rttMs,
+        packetLossPct,
+        jitterMs: maxJitterMs,
+        resolution: width > 0 && height > 0 ? `${width}×${height}` : stats.value.resolution,
+        bitrateKbps,
+        audioCodec: (audioCodecId && codecs.get(audioCodecId)) || stats.value.audioCodec || 'OPUS',
+        videoCodec:
+          (videoCodecId && codecs.get(videoCodecId)) ||
+          stats.value.videoCodec ||
+          (mediaType.value === 'video' ? 'H264' : ''),
+        qualityTier: activeTier,
+        qualityLabel: QUALITY_PROFILES[activeTier].shortLabel,
       }
     } catch {
       // ignore stats errors
@@ -992,8 +1133,10 @@ export const useCallStore = defineStore('call', () => {
     localStream,
     remoteStream,
     stats,
+    qualityMode,
     relayConfig,
     isInCall,
+    setQualityMode,
     saveRelayConfig,
     startCall,
     acceptIncomingCall,

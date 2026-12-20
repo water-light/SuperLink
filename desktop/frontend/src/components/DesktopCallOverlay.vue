@@ -16,12 +16,21 @@ import {
   Wifi,
 } from 'lucide-vue-next'
 import { useCallStore } from '../stores/call'
+import type { QualityMode } from '../utils/callAdaptive'
 
 const callStore = useCallStore()
 
 const remoteVideoRef = ref<HTMLVideoElement | null>(null)
 const localVideoRef = ref<HTMLVideoElement | null>(null)
 const remoteAudioRef = ref<HTMLAudioElement | null>(null)
+const showQualityPanel = ref(false)
+
+const qualityOptions: Array<{ value: QualityMode; label: string }> = [
+  { value: 'auto', label: '智能自适应' },
+  { value: 'ultra', label: '超清' },
+  { value: 'medium', label: '流畅' },
+  { value: 'low', label: '省流' },
+]
 
 const isVisible = computed(() => callStore.phase !== 'idle')
 const isFullOverlay = computed(() => isVisible.value && !callStore.minimized)
@@ -47,10 +56,40 @@ const statsSummary = computed(() => {
   const s = callStore.stats
   const parts: string[] = [s.pathLabel]
   if (s.rttMs !== null) parts.push(`${s.rttMs}ms`)
+  parts.push(callStore.qualityMode === 'auto' ? `自适应·${s.qualityLabel}` : s.qualityLabel)
   if (isVideoCall.value && s.resolution) parts.push(s.resolution)
-  if (s.bitrateKbps !== null && s.bitrateKbps > 0) parts.push(`${s.bitrateKbps} kbps`)
   return parts.join(' · ')
 })
+
+const qualityDotColor = computed(() => {
+  switch (callStore.stats.qualityTier) {
+    case 'ultra':
+      return '#34d399'
+    case 'high':
+      return '#38bdf8'
+    case 'medium':
+      return '#fbbf24'
+    default:
+      return '#f87171'
+  }
+})
+
+const codecSummary = computed(() => {
+  const s = callStore.stats
+  const list: string[] = []
+  if (isVideoCall.value && s.videoCodec) list.push(s.videoCodec)
+  if (s.audioCodec) list.push(s.audioCodec)
+  return list.join(' + ') || 'OPUS'
+})
+
+watch(
+  () => callStore.phase,
+  (p) => {
+    if (p === 'idle' || p === 'ended') {
+      showQualityPanel.value = false
+    }
+  },
+)
 
 async function bindStreams() {
   await nextTick()
@@ -147,15 +186,64 @@ watch(
         </button>
         <div v-else style="width: 36px" />
 
-        <div class="call-quality-pill">
+        <button
+          type="button"
+          class="call-quality-pill"
+          title="点击查看网络指标与切换自适应画质"
+          @click="callStore.phase === 'connected' && (showQualityPanel = !showQualityPanel)"
+        >
           <ShieldCheck v-if="callStore.phase !== 'connected'" :size="14" style="color: #34d399" />
-          <Wifi v-else :size="14" style="color: #34d399" />
+          <span
+            v-else
+            class="call-signal-dot"
+            :style="{ background: qualityDotColor }"
+          />
           <span class="mono">
             {{ callStore.phase === 'connected' ? statsSummary : 'QUIC TLS 1.3 · 端到端加密' }}
           </span>
-        </div>
+        </button>
 
         <div style="width: 36px" />
+      </div>
+
+      <!-- 实时网络指标与自适应画质浮窗 -->
+      <div v-if="showQualityPanel && callStore.phase === 'connected'" class="call-quality-panel">
+        <div class="call-qp-head">
+          <span style="display: inline-flex; align-items: center; gap: 6px; font-weight: 600;">
+            <Wifi :size="14" style="color: #34d399" /> 实时音画质自适应
+          </span>
+          <span class="mono" style="opacity: 0.7; font-size: 11px;">{{ codecSummary }}</span>
+        </div>
+        <div class="call-qp-metrics">
+          <div class="call-qp-cell">
+            <div class="call-qp-label">延迟 RTT</div>
+            <div class="call-qp-val mono">
+              {{ callStore.stats.rttMs !== null ? `${callStore.stats.rttMs}ms` : '--' }}
+            </div>
+          </div>
+          <div class="call-qp-cell">
+            <div class="call-qp-label">丢包率</div>
+            <div class="call-qp-val mono">{{ callStore.stats.packetLossPct.toFixed(1) }}%</div>
+          </div>
+          <div class="call-qp-cell">
+            <div class="call-qp-label">实时码率</div>
+            <div class="call-qp-val mono">
+              {{ callStore.stats.bitrateKbps !== null ? `${callStore.stats.bitrateKbps} kbps` : '--' }}
+            </div>
+          </div>
+        </div>
+        <div class="call-qp-modes">
+          <button
+            v-for="opt in qualityOptions"
+            :key="opt.value"
+            type="button"
+            class="call-qp-btn"
+            :class="{ 'is-active': callStore.qualityMode === opt.value }"
+            @click="callStore.setQualityMode(opt.value)"
+          >
+            {{ opt.label }}
+          </button>
+        </div>
       </div>
 
       <!-- 本地小窗画面 -->
@@ -393,10 +481,84 @@ watch(
   gap: 6px;
   padding: 6px 12px;
   border-radius: 999px;
-  background: rgba(0, 0, 0, 0.36);
-  border: 1px solid rgba(255, 255, 255, 0.14);
+  background: rgba(0, 0, 0, 0.38);
+  border: 1px solid rgba(255, 255, 255, 0.16);
   font-size: 12px;
-  color: rgba(255, 255, 255, 0.92);
+  color: rgba(255, 255, 255, 0.94);
+  cursor: pointer;
+}
+
+.call-signal-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  flex-shrink: 0;
+}
+
+.call-quality-panel {
+  position: relative;
+  z-index: 25;
+  margin: 0 18px 8px;
+  padding: 12px 14px;
+  border-radius: 16px;
+  background: rgba(15, 23, 42, 0.92);
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  backdrop-filter: blur(14px);
+  font-size: 12px;
+}
+
+.call-qp-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-bottom: 10px;
+}
+
+.call-qp-metrics {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 8px;
+  margin-bottom: 10px;
+  text-align: center;
+}
+
+.call-qp-cell {
+  padding: 6px 8px;
+  border-radius: 10px;
+  background: rgba(255, 255, 255, 0.06);
+}
+
+.call-qp-label {
+  font-size: 10.5px;
+  color: rgba(255, 255, 255, 0.52);
+}
+
+.call-qp-val {
+  margin-top: 2px;
+  font-size: 12.5px;
+  font-weight: 600;
+}
+
+.call-qp-modes {
+  display: grid;
+  grid-template-columns: repeat(4, 1fr);
+  gap: 6px;
+}
+
+.call-qp-btn {
+  padding: 6px 4px;
+  border-radius: 10px;
+  border: none;
+  background: rgba(255, 255, 255, 0.1);
+  color: rgba(255, 255, 255, 0.8);
+  font-size: 11.5px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.call-qp-btn.is-active {
+  background: #007aff;
+  color: #ffffff;
 }
 
 .call-local-pip {

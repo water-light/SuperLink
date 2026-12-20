@@ -16,6 +16,7 @@ import {
 } from 'lucide-vue-next'
 import { useBackInterceptor } from '@/composables/useBackInterceptor'
 import { useCallStore } from '@/stores/call'
+import type { QualityMode } from '@/utils/callAdaptive'
 import DeviceIcon from '@/components/common/DeviceIcon.vue'
 
 const callStore = useCallStore()
@@ -23,6 +24,14 @@ const callStore = useCallStore()
 const remoteVideoRef = ref<HTMLVideoElement | null>(null)
 const localVideoRef = ref<HTMLVideoElement | null>(null)
 const remoteAudioRef = ref<HTMLAudioElement | null>(null)
+const showQualityPanel = ref(false)
+
+const qualityOptions: Array<{ value: QualityMode; label: string }> = [
+  { value: 'auto', label: '智能自适应' },
+  { value: 'ultra', label: '超清' },
+  { value: 'medium', label: '流畅' },
+  { value: 'low', label: '省流' },
+]
 
 const isVisible = computed(() => callStore.phase !== 'idle')
 const isFullScreen = computed(() => isVisible.value && !callStore.minimized)
@@ -96,9 +105,39 @@ const statsSummary = computed(() => {
   const s = callStore.stats
   const parts: string[] = [s.pathLabel]
   if (s.rttMs !== null) parts.push(`${s.rttMs}ms`)
-  if (isVideoCall.value && s.resolution) parts.push(s.resolution)
+  parts.push(callStore.qualityMode === 'auto' ? `自适应·${s.qualityLabel}` : s.qualityLabel)
   return parts.join(' · ')
 })
+
+const qualityDotClass = computed(() => {
+  switch (callStore.stats.qualityTier) {
+    case 'ultra':
+      return 'bg-emerald-400'
+    case 'high':
+      return 'bg-sky-400'
+    case 'medium':
+      return 'bg-amber-400'
+    default:
+      return 'bg-red-400'
+  }
+})
+
+const codecSummary = computed(() => {
+  const s = callStore.stats
+  const list: string[] = []
+  if (isVideoCall.value && s.videoCodec) list.push(s.videoCodec)
+  if (s.audioCodec) list.push(s.audioCodec)
+  return list.join(' + ') || 'OPUS'
+})
+
+watch(
+  () => callStore.phase,
+  (p) => {
+    if (p === 'idle' || p === 'ended') {
+      showQualityPanel.value = false
+    }
+  },
+)
 </script>
 
 <template>
@@ -162,18 +201,20 @@ const statsSummary = computed(() => {
       </button>
       <div v-else class="w-10 h-10 shrink-0" />
 
-      <div
-        class="inline-flex items-center px-3 py-1.5 rounded-full bg-black/35 backdrop-blur-md border border-white/15 text-[11px] font-medium text-white/90 max-w-[68%]"
+      <button
+        type="button"
+        class="inline-flex items-center px-3 py-1.5 rounded-full bg-black/40 backdrop-blur-md border border-white/15 text-[11px] font-medium text-white/95 max-w-[68%] active:scale-95 transition-transform"
+        @click="callStore.phase === 'connected' && (showQualityPanel = !showQualityPanel)"
       >
         <ShieldCheck
           v-if="callStore.phase !== 'connected'"
           class="w-3.5 h-3.5 mr-1.5 text-emerald-400 shrink-0"
         />
-        <Wifi v-else class="w-3.5 h-3.5 mr-1.5 text-emerald-400 shrink-0" />
+        <span v-else class="w-2 h-2 rounded-full mr-1.5 shrink-0" :class="qualityDotClass" />
         <span class="truncate sl-mono-pill">
           {{ callStore.phase === 'connected' ? statsSummary : 'QUIC TLS 1.3 · 端到端加密' }}
         </span>
-      </div>
+      </button>
 
       <button
         v-if="isVideoCall && callStore.phase !== 'incoming' && callStore.phase !== 'ended'"
@@ -185,6 +226,66 @@ const statsSummary = computed(() => {
         <SwitchCamera class="w-4 h-4" />
       </button>
       <div v-else class="w-10 h-10 shrink-0" />
+    </div>
+
+    <!-- 网络质量与自适应音画质浮窗（点击顶栏胶囊展开） -->
+    <div
+      v-if="showQualityPanel && callStore.phase === 'connected'"
+      class="relative z-30 mx-4 mb-2 p-3.5 rounded-2xl bg-[#0f172a]/90 backdrop-blur-xl border border-white/15 shadow-2xl text-xs"
+    >
+      <div class="flex items-center justify-between mb-2">
+        <div class="flex items-center font-semibold text-white/95">
+          <Wifi class="w-3.5 h-3.5 mr-1.5 text-emerald-400" />
+          <span>实时音画质自适应</span>
+        </div>
+        <span class="text-[11px] font-mono text-white/65">{{ codecSummary }}</span>
+      </div>
+
+      <div class="grid grid-cols-3 gap-2 mb-3 text-center">
+        <div class="py-1.5 px-2 rounded-xl bg-white/[0.06]">
+          <div class="text-[10px] text-white/50">延迟 RTT</div>
+          <div class="text-xs font-mono font-semibold text-white mt-0.5">
+            {{ callStore.stats.rttMs !== null ? `${callStore.stats.rttMs}ms` : '--' }}
+          </div>
+        </div>
+        <div class="py-1.5 px-2 rounded-xl bg-white/[0.06]">
+          <div class="text-[10px] text-white/50">丢包率</div>
+          <div class="text-xs font-mono font-semibold text-white mt-0.5">
+            {{ callStore.stats.packetLossPct.toFixed(1) }}%
+          </div>
+        </div>
+        <div class="py-1.5 px-2 rounded-xl bg-white/[0.06]">
+          <div class="text-[10px] text-white/50">
+            {{ isVideoCall && callStore.stats.resolution ? '画质' : '实时码率' }}
+          </div>
+          <div class="text-xs font-mono font-semibold text-white mt-0.5 truncate">
+            {{
+              isVideoCall && callStore.stats.resolution
+                ? callStore.stats.resolution
+                : callStore.stats.bitrateKbps !== null
+                  ? `${callStore.stats.bitrateKbps}k`
+                  : '--'
+            }}
+          </div>
+        </div>
+      </div>
+
+      <div class="grid grid-cols-4 gap-1.5">
+        <button
+          v-for="opt in qualityOptions"
+          :key="opt.value"
+          type="button"
+          class="py-1.5 px-1 rounded-xl text-[11px] font-semibold transition-colors whitespace-nowrap"
+          :class="
+            callStore.qualityMode === opt.value
+              ? 'bg-[#007aff] text-white'
+              : 'bg-white/10 text-white/75'
+          "
+          @click="callStore.setQualityMode(opt.value)"
+        >
+          {{ opt.label }}
+        </button>
+      </div>
     </div>
 
     <!-- 本地小窗画面（视频通话且摄像头开启时） -->
