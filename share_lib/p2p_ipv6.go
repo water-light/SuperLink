@@ -82,14 +82,57 @@ func detectLocalNetworkAddrs() (lanIPv4s []string, publicIPv6s []string) {
 	lanIPv4s = append(primaryV4, secondaryV4...)
 	publicIPv6s = append(primaryV6, secondaryV6...)
 
-	// Keep the list compact so QR codes stay crisp, sparse, and instant to scan.
+	// CRITICAL for stateful IPv6 SPI firewalls (home routers & 5G):
+	// iOS, Android, and Windows often assign BOTH a permanent SLAAC IPv6 and an RFC 4941
+	// temporary privacy IPv6, and the OS kernel stamps outbound UDP packets with the temporary
+	// address! Query the kernel's preferred outbound IPv6 and put it FIRST so the peer opens
+	// its IPv6 firewall pinhole for the exact source IP we reply from.
+	if preferredV6 := detectPreferredOutboundIPv6(); preferredV6 != "" {
+		reordered := []string{preferredV6}
+		for _, ip := range publicIPv6s {
+			if ip != preferredV6 {
+				reordered = append(reordered, ip)
+			}
+		}
+		publicIPv6s = reordered
+	}
+
+	// Keep the list compact (SL2 deflate compresses shared /64 prefixes to ~12 bytes).
 	if len(lanIPv4s) > 2 {
 		lanIPv4s = lanIPv4s[:2]
 	}
-	if len(publicIPv6s) > 1 {
-		publicIPv6s = publicIPv6s[:1]
+	if len(publicIPv6s) > 3 {
+		publicIPv6s = publicIPv6s[:3]
 	}
 	return lanIPv4s, publicIPv6s
+}
+
+func detectPreferredOutboundIPv6() string {
+	targets := []string{
+		"[2400:3200::1]:53",       // AliDNS IPv6 (China)
+		"[2606:4700:4700::1111]:53", // Cloudflare IPv6 (Global)
+	}
+	for _, dst := range targets {
+		conn, err := net.Dial("udp6", dst)
+		if err != nil {
+			continue
+		}
+		localAddr, ok := conn.LocalAddr().(*net.UDPAddr)
+		_ = conn.Close()
+		if !ok || localAddr == nil || localAddr.IP == nil {
+			continue
+		}
+		ip := localAddr.IP
+		if len(ip) == net.IPv6len &&
+			ip.IsGlobalUnicast() &&
+			!ip.IsPrivate() &&
+			!ip.IsLinkLocalUnicast() &&
+			!ip.IsLoopback() &&
+			!isTeredoOr6to4(ip) {
+			return ip.String()
+		}
+	}
+	return ""
 }
 
 func isLikelyVirtualInterface(name string) bool {

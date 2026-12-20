@@ -786,7 +786,9 @@ func (n *QUICNode) connectOrPunchP2P(remoteToken string, timeoutMs int, activePu
 			remoteUDP, err := net.ResolveUDPAddr("udp", c.Addr)
 			if err != nil {
 				errMu.Lock()
-				lastErr = err
+				if c.Type != "lan" || lastErr == nil {
+					lastErr = err
+				}
 				errMu.Unlock()
 				return
 			}
@@ -822,7 +824,9 @@ func (n *QUICNode) connectOrPunchP2P(remoteToken string, timeoutMs int, activePu
 					return
 				}
 				errMu.Lock()
-				lastErr = err
+				if c.Type != "lan" || lastErr == nil {
+					lastErr = err
+				}
 				errMu.Unlock()
 				// Abort immediately on certificate fingerprint mismatch (security violation!).
 				if err != nil && strings.Contains(err.Error(), "fingerprint mismatch") {
@@ -892,13 +896,16 @@ func (n *QUICNode) connectOrPunchP2P(remoteToken string, timeoutMs int, activePu
 		gotPunch := punchPktsRecv
 		punchFrom := lastPunchAddr
 		punchStatsMu.Unlock()
-		quicPkts, slq1Pkts := demux.QUICStats()
+		quicPkts, slq1Pkts, v4Pkts, v6Pkts, wErrs, lastWErr := demux.QUICStats()
 
 		if strings.Contains(errMsg, "fingerprint mismatch") {
 			return "", fmt.Errorf("P2P connect failed (%d candidates tried): %s", triedCnt, errMsg)
 		}
 
-		diag := fmt.Sprintf("对方NAT=%s, 洞口=%s, 打洞包=%d, QUIC包=%d(SLQ1=%d)", ticket.NATType, punchFrom, gotPunch, quicPkts, slq1Pkts)
+		diag := fmt.Sprintf("对方NAT=%s, 洞口=%s, 打洞包=%d, QUIC=%d(v4=%d/v6=%d/SLQ1=%d)", ticket.NATType, punchFrom, gotPunch, quicPkts, v4Pkts, v6Pkts, slq1Pkts)
+		if wErrs > 0 {
+			diag += fmt.Sprintf(", 写错误=%d(%s)", wErrs, lastWErr)
+		}
 		if gotPunch == 0 {
 			diag += "（请确认双方已互发最新口令并在25秒内同时点打洞；若开启了梯子/代理TUN或双方均为对称NAT，请关闭代理UDP转发或开启IPv6）"
 		}

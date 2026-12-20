@@ -58,7 +58,11 @@ type p2pPacketConn struct {
 	maskedPeers map[string]struct{}
 
 	quicRecvCount atomic.Int64
+	quicV4Recv    atomic.Int64
+	quicV6Recv    atomic.Int64
 	slq1RecvCount atomic.Int64
+	writeErrCount atomic.Int64
+	lastWriteErr  string
 }
 
 func newP2PPacketConn(udp *net.UDPConn, localCertFP string) *p2pPacketConn {
@@ -118,11 +122,31 @@ func (c *p2pPacketConn) isMaskedPeer(addr net.Addr) bool {
 
 func (c *p2pPacketConn) ResetQUICStats() {
 	c.quicRecvCount.Store(0)
+	c.quicV4Recv.Store(0)
+	c.quicV6Recv.Store(0)
 	c.slq1RecvCount.Store(0)
+	c.writeErrCount.Store(0)
+	c.mu.Lock()
+	c.lastWriteErr = ""
+	c.mu.Unlock()
 }
 
-func (c *p2pPacketConn) QUICStats() (quicPkts int64, slq1Pkts int64) {
-	return c.quicRecvCount.Load(), c.slq1RecvCount.Load()
+func (c *p2pPacketConn) QUICStats() (quicPkts, slq1Pkts, v4Pkts, v6Pkts, wErrs int64, lastWErr string) {
+	c.mu.Lock()
+	lastWErr = c.lastWriteErr
+	c.mu.Unlock()
+	return c.quicRecvCount.Load(), c.slq1RecvCount.Load(), c.quicV4Recv.Load(), c.quicV6Recv.Load(), c.writeErrCount.Load(), lastWErr
+}
+
+func (c *p2pPacketConn) recordQuicRecvFamily(addr net.Addr) {
+	c.quicRecvCount.Add(1)
+	if u, ok := addr.(*net.UDPAddr); ok && u != nil && u.IP != nil {
+		if u.IP.To4() != nil {
+			c.quicV4Recv.Add(1)
+		} else {
+			c.quicV6Recv.Add(1)
+		}
+	}
 }
 
 func (c *p2pPacketConn) buildPingFrame() []byte {
@@ -223,11 +247,11 @@ func (c *p2pPacketConn) ReadFrom(p []byte) (int, net.Addr, error) {
 				p[i] ^= slq1MaskKey ^ byte(i)
 			}
 			c.slq1RecvCount.Add(1)
-			c.quicRecvCount.Add(1)
+			c.recordQuicRecvFamily(normAddr)
 			return payloadLen, normAddr, nil
 		}
 
-		c.quicRecvCount.Add(1)
+		c.recordQuicRecvFamily(normAddr)
 		return n, normAddr, nil
 	}
 }
@@ -246,6 +270,10 @@ func (c *p2pPacketConn) WriteTo(p []byte, addr net.Addr) (int, error) {
 		}
 		nw, err := c.udp.WriteTo(buf, addr)
 		if err != nil {
+			c.writeErrCount.Add(1)
+			c.mu.Lock()
+			c.lastWriteErr = err.Error()
+			c.mu.Unlock()
 			return 0, err
 		}
 		if nw >= 4 {
@@ -253,7 +281,14 @@ func (c *p2pPacketConn) WriteTo(p []byte, addr net.Addr) (int, error) {
 		}
 		return 0, nil
 	}
-	return c.udp.WriteTo(p, addr)
+	nw, err := c.udp.WriteTo(p, addr)
+	if err != nil {
+		c.writeErrCount.Add(1)
+		c.mu.Lock()
+		c.lastWriteErr = err.Error()
+		c.mu.Unlock()
+	}
+	return nw, err
 }
 
 func (c *p2pPacketConn) Close() error {
