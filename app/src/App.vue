@@ -10,6 +10,48 @@
 
     <IncomingShareSheet />
     <AppToast />
+
+    <!-- 顶部新消息悬浮弹窗横幅（点击直达回复） -->
+    <div
+      v-if="chatStore.incomingPopup"
+      class="fixed inset-x-3 z-[80] flex items-center gap-3 px-3.5 py-3 rounded-2xl bg-white/95 dark:bg-[#1e222e]/95 backdrop-blur-xl shadow-xl border border-[#007aff]/25 active:scale-[0.985] transition-transform"
+      style="top: calc(10px + env(safe-area-inset-top, 0px))"
+      @click="openChatFromPopup"
+    >
+      <div
+        class="w-10 h-10 rounded-xl bg-gradient-to-br from-[#007aff] to-[#6366f1] text-white flex items-center justify-center shrink-0 overflow-hidden"
+      >
+        <img
+          v-if="chatStore.incomingPopup.previewDataUrl"
+          :src="chatStore.incomingPopup.previewDataUrl"
+          alt="sticker"
+          class="w-full h-full object-cover"
+        />
+        <span v-else-if="chatStore.incomingPopup.stickerEmoji" class="text-[22px] leading-none">
+          {{ chatStore.incomingPopup.stickerEmoji }}
+        </span>
+        <MessageSquare v-else class="w-5 h-5" />
+      </div>
+      <div class="min-w-0 flex-1">
+        <div class="flex items-center justify-between gap-2">
+          <span class="text-[13.5px] font-bold text-black/90 dark:text-white/95 truncate">
+            {{ chatStore.incomingPopup.senderName }}
+          </span>
+          <span class="text-[11px] font-semibold text-[#007aff] shrink-0">新消息 · 点击回复</span>
+        </div>
+        <div class="text-xs text-black/60 dark:text-white/60 truncate mt-0.5">
+          {{ chatStore.incomingPopup.preview }}
+        </div>
+      </div>
+      <button
+        type="button"
+        aria-label="关闭提醒"
+        class="p-1 text-black/40 dark:text-white/45 shrink-0"
+        @click.stop="chatStore.dismissIncomingPopup()"
+      >
+        <X class="w-4 h-4" />
+      </button>
+    </div>
   </k-app>
 </template>
 
@@ -17,6 +59,7 @@
 import { computed, onMounted, onUnmounted } from 'vue'
 import { Capacitor } from '@capacitor/core'
 import { kApp } from 'konsta/vue'
+import { MessageSquare, X } from 'lucide-vue-next'
 import router, { routeTransition } from '@/router'
 import { HOME_PATH } from '@/router/tabs'
 import { setupAndroidBackButton } from '@/router/backHandler'
@@ -37,6 +80,13 @@ const settingsStore = useSettingsStore()
 const shareStore = useShareStore()
 const transferStore = useTransferStore()
 const uiStore = useUiStore()
+
+function openChatFromPopup() {
+  const popup = chatStore.incomingPopup
+  if (!popup) return
+  chatStore.dismissIncomingPopup()
+  void router.push(`/chat/${encodeURIComponent(popup.peerId)}`)
+}
 
 const theme = computed<'ios' | 'material'>(() => {
   if (settingsStore.themeMode === 'ios' || settingsStore.themeMode === 'material') {

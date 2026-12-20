@@ -4,6 +4,8 @@ import { useRoute } from 'vue-router'
 import { Capacitor } from '@capacitor/core'
 import { kNavbar, kNavbarBackLink, kPage } from 'konsta/vue'
 import {
+  Bell,
+  BellOff,
   Check,
   CheckCheck,
   Copy,
@@ -189,6 +191,11 @@ function handleClear() {
   uiStore.showToast('已清空聊天记录')
 }
 
+function handleToggleAlerts() {
+  const enabled = chatStore.toggleAlertEnabled()
+  uiStore.showToast(enabled ? '已开启新消息弹窗与声音提示' : '已静音消息提醒')
+}
+
 function toggleStickerDrawer() {
   showStickerDrawer.value = !showStickerDrawer.value
   if (showStickerDrawer.value) {
@@ -294,14 +301,25 @@ function deleteCustomSticker(id: string) {
           <k-navbar-back-link text="返回" @click="safeBack('/chat')" />
         </template>
         <template #right>
-          <button
-            type="button"
-            aria-label="清空记录"
-            class="sl-navbar-btn"
-            @click="handleClear"
-          >
-            <Trash2 class="w-4 h-4" />
-          </button>
+          <div class="flex items-center space-x-2 pr-1">
+            <button
+              type="button"
+              :aria-label="chatStore.alertEnabled ? '静音提醒' : '开启声音与弹窗提醒'"
+              class="sl-navbar-btn"
+              @click="handleToggleAlerts"
+            >
+              <Bell v-if="chatStore.alertEnabled" class="w-4 h-4 text-[#007aff]" />
+              <BellOff v-else class="w-4 h-4 opacity-50" />
+            </button>
+            <button
+              type="button"
+              aria-label="清空记录"
+              class="sl-navbar-btn"
+              @click="handleClear"
+            >
+              <Trash2 class="w-4 h-4" />
+            </button>
+          </div>
         </template>
       </k-navbar>
 

@@ -3,7 +3,7 @@
 
 // eslint-disable-next-line @typescript-eslint/ban-ts-comment
 // @ts-ignore: Unused imports
-import { Call as $Call, CancellablePromise as $CancellablePromise } from "@wailsio/runtime";
+import { Call as $Call, CancellablePromise as $CancellablePromise, Create as $Create } from "@wailsio/runtime";
 
 // eslint-disable-next-line @typescript-eslint/ban-ts-comment
 // @ts-ignore: Unused imports
@@ -22,11 +22,15 @@ export function ConnectClient(endpoint: string): $CancellablePromise<string> {
 }
 
 export function Echo(text: string, endpoint: string): $CancellablePromise<$models.EchoResult> {
-    return $Call.ByID(339265614, text, endpoint);
+    return $Call.ByID(339265614, text, endpoint).then(($result: any) => {
+        return $$createType0($result);
+    });
 }
 
 export function GetHostInfo(): $CancellablePromise<$models.HostInfo> {
-    return $Call.ByID(603488335);
+    return $Call.ByID(603488335).then(($result: any) => {
+        return $$createType1($result);
+    });
 }
 
 export function GetReceiveDir(): $CancellablePromise<string> {
@@ -41,24 +45,34 @@ export function Greet(name: string): $CancellablePromise<string> {
     return $Call.ByID(2168728240, name);
 }
 
-export function InspectFiles(paths: string[] | null): $CancellablePromise<$models.PickedFileInfo[] | null> {
-    return $Call.ByID(2993630284, paths);
+export function InspectFiles(paths: string[]): $CancellablePromise<$models.PickedFileInfo[]> {
+    return $Call.ByID(2993630284, paths).then(($result: any) => {
+        return $$createType3($result);
+    });
 }
 
 export function MDNSGetDevices(): $CancellablePromise<$models.MDNSDevicesResult> {
-    return $Call.ByID(4142278902);
+    return $Call.ByID(4142278902).then(($result: any) => {
+        return $$createType4($result);
+    });
 }
 
 export function MDNSScan(opts: $models.MDNSScanOptions): $CancellablePromise<$models.MDNSScanResult> {
-    return $Call.ByID(981161092, opts);
+    return $Call.ByID(981161092, opts).then(($result: any) => {
+        return $$createType5($result);
+    });
 }
 
 export function MDNSStart(opts: $models.MDNSStartOptions): $CancellablePromise<$models.MDNSStatusResult> {
-    return $Call.ByID(1578882379, opts);
+    return $Call.ByID(1578882379, opts).then(($result: any) => {
+        return $$createType6($result);
+    });
 }
 
 export function MDNSStop(stopAdvertise: boolean, stopDiscover: boolean): $CancellablePromise<$models.MDNSStatusResult> {
-    return $Call.ByID(3390266169, stopAdvertise, stopDiscover);
+    return $Call.ByID(3390266169, stopAdvertise, stopDiscover).then(($result: any) => {
+        return $$createType6($result);
+    });
 }
 
 export function MDNSTriggerQuery(): $CancellablePromise<void> {
@@ -66,7 +80,13 @@ export function MDNSTriggerQuery(): $CancellablePromise<void> {
 }
 
 export function MDNSUpdateConfig(opts: $models.MDNSUpdateConfigOptions): $CancellablePromise<$models.MDNSStatusResult> {
-    return $Call.ByID(501136998, opts);
+    return $Call.ByID(501136998, opts).then(($result: any) => {
+        return $$createType6($result);
+    });
+}
+
+export function NotifyDesktopMessage(title: string, body: string, playSound: boolean, showSystemPopup: boolean): $CancellablePromise<boolean> {
+    return $Call.ByID(855030425, title, body, playSound, showSystemPopup);
 }
 
 export function OpenFile(filePath: string): $CancellablePromise<void> {
@@ -86,27 +106,37 @@ export function P2PCertFingerprint(): $CancellablePromise<string> {
 }
 
 export function P2PConnect(remoteToken: string, timeoutMs: number): $CancellablePromise<sharelib$0.P2PConnectResult> {
-    return $Call.ByID(3180345971, remoteToken, timeoutMs);
+    return $Call.ByID(3180345971, remoteToken, timeoutMs).then(($result: any) => {
+        return $$createType7($result);
+    });
 }
 
 export function P2PGatherTicket(opts: $models.P2PGatherOptions): $CancellablePromise<sharelib$0.P2PGatherResult> {
-    return $Call.ByID(2537146432, opts);
+    return $Call.ByID(2537146432, opts).then(($result: any) => {
+        return $$createType8($result);
+    });
 }
 
 export function P2PParseTicket(token: string): $CancellablePromise<sharelib$0.P2PTicket> {
-    return $Call.ByID(783731270, token);
+    return $Call.ByID(783731270, token).then(($result: any) => {
+        return $$createType9($result);
+    });
 }
 
 export function P2PPunch(remoteToken: string, durationMs: number): $CancellablePromise<sharelib$0.P2PConnectResult> {
-    return $Call.ByID(689241969, remoteToken, durationMs);
+    return $Call.ByID(689241969, remoteToken, durationMs).then(($result: any) => {
+        return $$createType7($result);
+    });
 }
 
 export function P2PStopKeepalive(): $CancellablePromise<boolean> {
     return $Call.ByID(2591922863);
 }
 
-export function PickFiles(mode: string): $CancellablePromise<$models.PickedFileInfo[] | null> {
-    return $Call.ByID(650189533, mode);
+export function PickFiles(mode: string): $CancellablePromise<$models.PickedFileInfo[]> {
+    return $Call.ByID(650189533, mode).then(($result: any) => {
+        return $$createType3($result);
+    });
 }
 
 export function QUICCancelTransfer(transferID: string): $CancellablePromise<boolean> {
@@ -114,11 +144,15 @@ export function QUICCancelTransfer(transferID: string): $CancellablePromise<bool
 }
 
 export function QUICPing(addr: string, timeoutMs: number): $CancellablePromise<$models.QUICPingResult> {
-    return $Call.ByID(3957399225, addr, timeoutMs);
+    return $Call.ByID(3957399225, addr, timeoutMs).then(($result: any) => {
+        return $$createType10($result);
+    });
 }
 
 export function QUICSendChat(opts: $models.QUICSendChatOptions): $CancellablePromise<sharelib$0.QUICChatResult> {
-    return $Call.ByID(3607994273, opts);
+    return $Call.ByID(3607994273, opts).then(($result: any) => {
+        return $$createType11($result);
+    });
 }
 
 export function QUICSendClipboard(opts: $models.QUICSendClipboardOptions): $CancellablePromise<string> {
@@ -126,31 +160,49 @@ export function QUICSendClipboard(opts: $models.QUICSendClipboardOptions): $Canc
 }
 
 export function QUICSendFile(opts: $models.QUICSendFileOptions): $CancellablePromise<sharelib$0.QUICFileResult> {
-    return $Call.ByID(3482765649, opts);
+    return $Call.ByID(3482765649, opts).then(($result: any) => {
+        return $$createType12($result);
+    });
 }
 
 export function QUICSendMessage(addr: string, message: string): $CancellablePromise<$models.QUICMessageResult> {
-    return $Call.ByID(3248454718, addr, message);
+    return $Call.ByID(3248454718, addr, message).then(($result: any) => {
+        return $$createType13($result);
+    });
 }
 
 export function QUICSpeedTest(opts: $models.QUICSpeedTestOptions): $CancellablePromise<sharelib$0.QUICSpeedResult> {
-    return $Call.ByID(358195892, opts);
+    return $Call.ByID(358195892, opts).then(($result: any) => {
+        return $$createType14($result);
+    });
 }
 
 export function QUICStartServer(port: number): $CancellablePromise<$models.QUICStatusResult> {
-    return $Call.ByID(3408169188, port);
+    return $Call.ByID(3408169188, port).then(($result: any) => {
+        return $$createType15($result);
+    });
 }
 
 export function QUICStatus(): $CancellablePromise<$models.QUICStatusResult> {
-    return $Call.ByID(3357376607);
+    return $Call.ByID(3357376607).then(($result: any) => {
+        return $$createType15($result);
+    });
 }
 
 export function QUICStopServer(): $CancellablePromise<$models.QUICStatusResult> {
-    return $Call.ByID(3800926210);
+    return $Call.ByID(3800926210).then(($result: any) => {
+        return $$createType15($result);
+    });
 }
 
 export function ReadSystemClipboard(): $CancellablePromise<string> {
     return $Call.ByID(1864948108);
+}
+
+export function ReadSystemClipboardFiles(): $CancellablePromise<$models.PickedFileInfo[]> {
+    return $Call.ByID(1742981899).then(($result: any) => {
+        return $$createType3($result);
+    });
 }
 
 export function RevealFile(filePath: string): $CancellablePromise<void> {
@@ -168,3 +220,21 @@ export function WriteSystemClipboardFile(filePath: string, isImage: boolean): $C
 export function WriteSystemClipboardText(text: string): $CancellablePromise<void> {
     return $Call.ByID(2053184652, text);
 }
+
+// Private type creation functions
+const $$createType0 = $models.EchoResult.createFrom;
+const $$createType1 = $models.HostInfo.createFrom;
+const $$createType2 = $models.PickedFileInfo.createFrom;
+const $$createType3 = $Create.Array($$createType2);
+const $$createType4 = $models.MDNSDevicesResult.createFrom;
+const $$createType5 = $models.MDNSScanResult.createFrom;
+const $$createType6 = $models.MDNSStatusResult.createFrom;
+const $$createType7 = sharelib$0.P2PConnectResult.createFrom;
+const $$createType8 = sharelib$0.P2PGatherResult.createFrom;
+const $$createType9 = sharelib$0.P2PTicket.createFrom;
+const $$createType10 = $models.QUICPingResult.createFrom;
+const $$createType11 = sharelib$0.QUICChatResult.createFrom;
+const $$createType12 = sharelib$0.QUICFileResult.createFrom;
+const $$createType13 = $models.QUICMessageResult.createFrom;
+const $$createType14 = sharelib$0.QUICSpeedResult.createFrom;
+const $$createType15 = $models.QUICStatusResult.createFrom;

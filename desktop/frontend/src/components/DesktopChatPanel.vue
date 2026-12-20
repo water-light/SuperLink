@@ -1,6 +1,8 @@
 <script setup lang="ts">
 import { nextTick, onMounted, onUnmounted, ref, watch } from 'vue'
 import {
+  Bell,
+  BellOff,
   Check,
   CheckCheck,
   Clipboard,
@@ -41,6 +43,13 @@ import {
   type BuiltinSticker,
   type CustomSticker,
 } from '../utils/stickers'
+import {
+  isPopupAlertEnabled,
+  isSoundAlertEnabled,
+  playIncomingMessageChime,
+  setPopupAlertEnabled,
+  setSoundAlertEnabled,
+} from '../utils/notifySound'
 
 const emit = defineEmits<{
   toast: [message: string]
@@ -59,6 +68,75 @@ const activeEmojiCat = ref(EMOJI_CATEGORIES[0]!.id)
 const recentEmojis = ref<string[]>(loadRecentEmojis())
 const customStickers = ref<CustomSticker[]>(loadCustomStickers())
 const customStickerInputRef = ref<HTMLInputElement | null>(null)
+const alertEnabled = ref(isSoundAlertEnabled() || isPopupAlertEnabled())
+const pastingFiles = ref(false)
+
+function toggleMessageAlerts() {
+  const next = !alertEnabled.value
+  alertEnabled.value = next
+  setSoundAlertEnabled(next)
+  setPopupAlertEnabled(next)
+  if (next) {
+    playIncomingMessageChime()
+    emit('toast', '已开启新消息声音与弹窗提醒')
+  } else {
+    emit('toast', '已静音新消息声音与弹窗提醒')
+  }
+}
+
+async function tryPasteClipboardFiles(e?: ClipboardEvent): Promise<boolean> {
+  const peer = chatStore.activePeer
+  if (!peer) return false
+  if (pastingFiles.value) return false
+
+  // If clipboard has plain text, let standard text paste run normally.
+  const plainText = e?.clipboardData?.getData('text/plain') || ''
+  if (plainText.trim().length > 0) {
+    return false
+  }
+
+  pastingFiles.value = true
+  try {
+    const pastedFiles = await SharelibService.ReadSystemClipboardFiles()
+    if (!pastedFiles || pastedFiles.length === 0) {
+      return false
+    }
+    e?.preventDefault()
+    if (peer.status === 'offline') {
+      emit('toast', `${peer.name} 当前离线，无法发送粘贴的文件`)
+      return true
+    }
+    const isAllImages = pastedFiles.every((f) => (f.mimeType || '').startsWith('image/'))
+    void chatStore.sendFilesInChat(peer, pastedFiles, isAllImages)
+    void scrollToBottom(true)
+    const label =
+      pastedFiles.length === 1
+        ? pastedFiles[0]!.name
+        : `${pastedFiles[0]!.name} 等 ${pastedFiles.length} 个文件`
+    emit('toast', `Ctrl+V 已粘贴并开始发送：${label}`)
+    return true
+  } catch (err) {
+    emit('toast', `粘贴文件失败: ${err instanceof Error ? err.message : String(err)}`)
+    return false
+  } finally {
+    pastingFiles.value = false
+  }
+}
+
+async function handleComposerPaste(e: ClipboardEvent) {
+  await tryPasteClipboardFiles(e)
+}
+
+function handleGlobalChatKeydown(e: KeyboardEvent) {
+  if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'v') {
+    const active = document.activeElement
+    // If textarea is focused, its native @paste handler runs automatically.
+    if (active === composerInputRef.value || active?.tagName === 'INPUT' || active?.tagName === 'TEXTAREA') {
+      return
+    }
+    void tryPasteClipboardFiles()
+  }
+}
 
 function handleVisibilityOrFocus() {
   if (document.visibilityState === 'visible' && chatStore.activePeerId) {
@@ -68,6 +146,7 @@ function handleVisibilityOrFocus() {
 
 onMounted(() => {
   window.addEventListener('focus', handleVisibilityOrFocus)
+  window.addEventListener('keydown', handleGlobalChatKeydown)
   document.addEventListener('visibilitychange', handleVisibilityOrFocus)
   if (chatStore.activePeerId) {
     void chatStore.sendReadReceipt(chatStore.activePeerId)
@@ -76,6 +155,7 @@ onMounted(() => {
 
 onUnmounted(() => {
   window.removeEventListener('focus', handleVisibilityOrFocus)
+  window.removeEventListener('keydown', handleGlobalChatKeydown)
   document.removeEventListener('visibilitychange', handleVisibilityOrFocus)
 })
 
@@ -432,6 +512,15 @@ function clearCurrentChat() {
           </div>
 
           <div style="display: flex; align-items: center; gap: 6px;">
+            <button
+              type="button"
+              class="btn btn-sm"
+              :title="alertEnabled ? '已开启消息声音与弹窗提醒（点击静音）' : '消息提醒已静音（点击开启）'"
+              @click="toggleMessageAlerts"
+            >
+              <Bell v-if="alertEnabled" :size="14" style="color: var(--primary)" />
+              <BellOff v-else :size="14" style="opacity: 0.55" />
+            </button>
             <button
               type="button"
               class="btn btn-sm"
@@ -812,7 +901,7 @@ function clearCurrentChat() {
               <span>贴入剪贴板</span>
             </button>
             <span style="margin-left: auto; font-size: 11px; color: var(--text-muted);">
-              Enter 发送 · Shift+Enter 换行
+              Enter 发送 · Ctrl+V 直接发文件/截图
             </span>
           </div>
 
@@ -822,8 +911,9 @@ function clearCurrentChat() {
               v-model="draftText"
               rows="2"
               class="input chat-textarea"
-              :placeholder="`发消息给 ${chatStore.activePeer.name}…`"
+              :placeholder="`发消息给 ${chatStore.activePeer.name}，或直接 Ctrl+V 粘贴文件/截图发送…`"
               @keydown="handleKeydown"
+              @paste="handleComposerPaste"
             />
             <button
               type="button"

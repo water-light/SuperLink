@@ -3,9 +3,13 @@
 
 // eslint-disable-next-line @typescript-eslint/ban-ts-comment
 // @ts-ignore: Unused imports
+import { Create as $Create } from "@wailsio/runtime";
+
+// eslint-disable-next-line @typescript-eslint/ban-ts-comment
+// @ts-ignore: Unused imports
 import * as sharelib$0 from "../share_lib/models.js";
 
-export interface DesktopClipboardEvent {
+export class DesktopClipboardEvent {
     "id": string;
     "remoteAddr": string;
     "senderId": string;
@@ -17,9 +21,56 @@ export interface DesktopClipboardEvent {
     "copiedToSystem": boolean;
     "openedInBrowser": boolean;
     "timestampMs": number;
+
+    /** Creates a new DesktopClipboardEvent instance. */
+    constructor($$source: Partial<DesktopClipboardEvent> = {}) {
+        if (!("id" in $$source)) {
+            this["id"] = "";
+        }
+        if (!("remoteAddr" in $$source)) {
+            this["remoteAddr"] = "";
+        }
+        if (!("senderId" in $$source)) {
+            this["senderId"] = "";
+        }
+        if (!("senderName" in $$source)) {
+            this["senderName"] = "";
+        }
+        if (!("content" in $$source)) {
+            this["content"] = "";
+        }
+        if (!("contentType" in $$source)) {
+            this["contentType"] = "";
+        }
+        if (!("openUrl" in $$source)) {
+            this["openUrl"] = false;
+        }
+        if (!("autoCopy" in $$source)) {
+            this["autoCopy"] = false;
+        }
+        if (!("copiedToSystem" in $$source)) {
+            this["copiedToSystem"] = false;
+        }
+        if (!("openedInBrowser" in $$source)) {
+            this["openedInBrowser"] = false;
+        }
+        if (!("timestampMs" in $$source)) {
+            this["timestampMs"] = 0;
+        }
+
+        Object.assign(this, $$source);
+    }
+
+    /**
+     * Creates a new DesktopClipboardEvent instance from a string or object.
+     */
+    static createFrom($$source: any = {}): DesktopClipboardEvent {
+        let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
+        return new DesktopClipboardEvent($$parsedSource as Partial<DesktopClipboardEvent>);
+    }
 }
 
-export interface DesktopFileEvent {
+export class DesktopFileEvent {
     "transferId": string;
     "remoteAddr": string;
     "senderId": string;
@@ -35,29 +86,167 @@ export interface DesktopFileEvent {
     "copiedAsImage": boolean;
     "previewDataUrl": string;
     "timestampMs": number;
+
+    /** Creates a new DesktopFileEvent instance. */
+    constructor($$source: Partial<DesktopFileEvent> = {}) {
+        if (!("transferId" in $$source)) {
+            this["transferId"] = "";
+        }
+        if (!("remoteAddr" in $$source)) {
+            this["remoteAddr"] = "";
+        }
+        if (!("senderId" in $$source)) {
+            this["senderId"] = "";
+        }
+        if (!("senderName" in $$source)) {
+            this["senderName"] = "";
+        }
+        if (!("fileName" in $$source)) {
+            this["fileName"] = "";
+        }
+        if (!("savedPath" in $$source)) {
+            this["savedPath"] = "";
+        }
+        if (!("fileSize" in $$source)) {
+            this["fileSize"] = 0;
+        }
+        if (!("mimeType" in $$source)) {
+            this["mimeType"] = "";
+        }
+        if (!("sha256" in $$source)) {
+            this["sha256"] = "";
+        }
+        if (!("syncToClipboard" in $$source)) {
+            this["syncToClipboard"] = false;
+        }
+        if (!("isImage" in $$source)) {
+            this["isImage"] = false;
+        }
+        if (!("copiedToSystem" in $$source)) {
+            this["copiedToSystem"] = false;
+        }
+        if (!("copiedAsImage" in $$source)) {
+            this["copiedAsImage"] = false;
+        }
+        if (!("previewDataUrl" in $$source)) {
+            this["previewDataUrl"] = "";
+        }
+        if (!("timestampMs" in $$source)) {
+            this["timestampMs"] = 0;
+        }
+
+        Object.assign(this, $$source);
+    }
+
+    /**
+     * Creates a new DesktopFileEvent instance from a string or object.
+     */
+    static createFrom($$source: any = {}): DesktopFileEvent {
+        let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
+        return new DesktopFileEvent($$parsedSource as Partial<DesktopFileEvent>);
+    }
 }
 
-export interface EchoResult {
+export class EchoResult {
     "echoed": string;
     "byteLength": number;
     "endpoint": string;
+
+    /** Creates a new EchoResult instance. */
+    constructor($$source: Partial<EchoResult> = {}) {
+        if (!("echoed" in $$source)) {
+            this["echoed"] = "";
+        }
+        if (!("byteLength" in $$source)) {
+            this["byteLength"] = 0;
+        }
+        if (!("endpoint" in $$source)) {
+            this["endpoint"] = "";
+        }
+
+        Object.assign(this, $$source);
+    }
+
+    /**
+     * Creates a new EchoResult instance from a string or object.
+     */
+    static createFrom($$source: any = {}): EchoResult {
+        let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
+        return new EchoResult($$parsedSource as Partial<EchoResult>);
+    }
 }
 
-export interface HostInfo {
+export class HostInfo {
     "hostname": string;
     "platform": string;
     "deviceType": string;
     "localIp": string;
+
+    /** Creates a new HostInfo instance. */
+    constructor($$source: Partial<HostInfo> = {}) {
+        if (!("hostname" in $$source)) {
+            this["hostname"] = "";
+        }
+        if (!("platform" in $$source)) {
+            this["platform"] = "";
+        }
+        if (!("deviceType" in $$source)) {
+            this["deviceType"] = "";
+        }
+        if (!("localIp" in $$source)) {
+            this["localIp"] = "";
+        }
+
+        Object.assign(this, $$source);
+    }
+
+    /**
+     * Creates a new HostInfo instance from a string or object.
+     */
+    static createFrom($$source: any = {}): HostInfo {
+        let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
+        return new HostInfo($$parsedSource as Partial<HostInfo>);
+    }
 }
 
-export interface MDNSDevicesResult {
-    "devices": sharelib$0.MDNSDevice[] | null;
+export class MDNSDevicesResult {
+    "devices": sharelib$0.MDNSDevice[];
     "localIp": string;
     "advertising": boolean;
     "discovering": boolean;
+
+    /** Creates a new MDNSDevicesResult instance. */
+    constructor($$source: Partial<MDNSDevicesResult> = {}) {
+        if (!("devices" in $$source)) {
+            this["devices"] = [];
+        }
+        if (!("localIp" in $$source)) {
+            this["localIp"] = "";
+        }
+        if (!("advertising" in $$source)) {
+            this["advertising"] = false;
+        }
+        if (!("discovering" in $$source)) {
+            this["discovering"] = false;
+        }
+
+        Object.assign(this, $$source);
+    }
+
+    /**
+     * Creates a new MDNSDevicesResult instance from a string or object.
+     */
+    static createFrom($$source: any = {}): MDNSDevicesResult {
+        const $$createField0_0 = $$createType1;
+        let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
+        if ("devices" in $$parsedSource) {
+            $$parsedSource["devices"] = $$createField0_0($$parsedSource["devices"]);
+        }
+        return new MDNSDevicesResult($$parsedSource as Partial<MDNSDevicesResult>);
+    }
 }
 
-export interface MDNSScanOptions {
+export class MDNSScanOptions {
     "deviceId": string;
     "deviceName": string;
     "platform": string;
@@ -69,15 +258,89 @@ export interface MDNSScanOptions {
     "localIp": string;
     "includeSelf": boolean;
     "timeoutMs": number;
+
+    /** Creates a new MDNSScanOptions instance. */
+    constructor($$source: Partial<MDNSScanOptions> = {}) {
+        if (!("deviceId" in $$source)) {
+            this["deviceId"] = "";
+        }
+        if (!("deviceName" in $$source)) {
+            this["deviceName"] = "";
+        }
+        if (!("platform" in $$source)) {
+            this["platform"] = "";
+        }
+        if (!("deviceType" in $$source)) {
+            this["deviceType"] = "";
+        }
+        if (!("fingerprint" in $$source)) {
+            this["fingerprint"] = "";
+        }
+        if (!("protocol" in $$source)) {
+            this["protocol"] = "";
+        }
+        if (!("port" in $$source)) {
+            this["port"] = 0;
+        }
+        if (!("serviceType" in $$source)) {
+            this["serviceType"] = "";
+        }
+        if (!("localIp" in $$source)) {
+            this["localIp"] = "";
+        }
+        if (!("includeSelf" in $$source)) {
+            this["includeSelf"] = false;
+        }
+        if (!("timeoutMs" in $$source)) {
+            this["timeoutMs"] = 0;
+        }
+
+        Object.assign(this, $$source);
+    }
+
+    /**
+     * Creates a new MDNSScanOptions instance from a string or object.
+     */
+    static createFrom($$source: any = {}): MDNSScanOptions {
+        let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
+        return new MDNSScanOptions($$parsedSource as Partial<MDNSScanOptions>);
+    }
 }
 
-export interface MDNSScanResult {
-    "devices": sharelib$0.MDNSDevice[] | null;
+export class MDNSScanResult {
+    "devices": sharelib$0.MDNSDevice[];
     "count": number;
     "localIp": string;
+
+    /** Creates a new MDNSScanResult instance. */
+    constructor($$source: Partial<MDNSScanResult> = {}) {
+        if (!("devices" in $$source)) {
+            this["devices"] = [];
+        }
+        if (!("count" in $$source)) {
+            this["count"] = 0;
+        }
+        if (!("localIp" in $$source)) {
+            this["localIp"] = "";
+        }
+
+        Object.assign(this, $$source);
+    }
+
+    /**
+     * Creates a new MDNSScanResult instance from a string or object.
+     */
+    static createFrom($$source: any = {}): MDNSScanResult {
+        const $$createField0_0 = $$createType1;
+        let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
+        if ("devices" in $$parsedSource) {
+            $$parsedSource["devices"] = $$createField0_0($$parsedSource["devices"]);
+        }
+        return new MDNSScanResult($$parsedSource as Partial<MDNSScanResult>);
+    }
 }
 
-export interface MDNSStartOptions {
+export class MDNSStartOptions {
     "deviceId": string;
     "deviceName": string;
     "platform": string;
@@ -90,16 +353,92 @@ export interface MDNSStartOptions {
     "includeSelf": boolean;
     "advertise": boolean;
     "discover": boolean;
+
+    /** Creates a new MDNSStartOptions instance. */
+    constructor($$source: Partial<MDNSStartOptions> = {}) {
+        if (!("deviceId" in $$source)) {
+            this["deviceId"] = "";
+        }
+        if (!("deviceName" in $$source)) {
+            this["deviceName"] = "";
+        }
+        if (!("platform" in $$source)) {
+            this["platform"] = "";
+        }
+        if (!("deviceType" in $$source)) {
+            this["deviceType"] = "";
+        }
+        if (!("fingerprint" in $$source)) {
+            this["fingerprint"] = "";
+        }
+        if (!("protocol" in $$source)) {
+            this["protocol"] = "";
+        }
+        if (!("port" in $$source)) {
+            this["port"] = 0;
+        }
+        if (!("serviceType" in $$source)) {
+            this["serviceType"] = "";
+        }
+        if (!("localIp" in $$source)) {
+            this["localIp"] = "";
+        }
+        if (!("includeSelf" in $$source)) {
+            this["includeSelf"] = false;
+        }
+        if (!("advertise" in $$source)) {
+            this["advertise"] = false;
+        }
+        if (!("discover" in $$source)) {
+            this["discover"] = false;
+        }
+
+        Object.assign(this, $$source);
+    }
+
+    /**
+     * Creates a new MDNSStartOptions instance from a string or object.
+     */
+    static createFrom($$source: any = {}): MDNSStartOptions {
+        let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
+        return new MDNSStartOptions($$parsedSource as Partial<MDNSStartOptions>);
+    }
 }
 
-export interface MDNSStatusResult {
+export class MDNSStatusResult {
     "localIp": string;
     "advertising": boolean;
     "discovering": boolean;
     "serviceType": string;
+
+    /** Creates a new MDNSStatusResult instance. */
+    constructor($$source: Partial<MDNSStatusResult> = {}) {
+        if (!("localIp" in $$source)) {
+            this["localIp"] = "";
+        }
+        if (!("advertising" in $$source)) {
+            this["advertising"] = false;
+        }
+        if (!("discovering" in $$source)) {
+            this["discovering"] = false;
+        }
+        if (!("serviceType" in $$source)) {
+            this["serviceType"] = "";
+        }
+
+        Object.assign(this, $$source);
+    }
+
+    /**
+     * Creates a new MDNSStatusResult instance from a string or object.
+     */
+    static createFrom($$source: any = {}): MDNSStatusResult {
+        let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
+        return new MDNSStatusResult($$parsedSource as Partial<MDNSStatusResult>);
+    }
 }
 
-export interface MDNSUpdateConfigOptions {
+export class MDNSUpdateConfigOptions {
     "deviceId": string;
     "deviceName": string;
     "platform": string;
@@ -111,38 +450,194 @@ export interface MDNSUpdateConfigOptions {
     "localIp": string;
     "includeSelf": boolean;
     "discoverable"?: boolean | null;
+
+    /** Creates a new MDNSUpdateConfigOptions instance. */
+    constructor($$source: Partial<MDNSUpdateConfigOptions> = {}) {
+        if (!("deviceId" in $$source)) {
+            this["deviceId"] = "";
+        }
+        if (!("deviceName" in $$source)) {
+            this["deviceName"] = "";
+        }
+        if (!("platform" in $$source)) {
+            this["platform"] = "";
+        }
+        if (!("deviceType" in $$source)) {
+            this["deviceType"] = "";
+        }
+        if (!("fingerprint" in $$source)) {
+            this["fingerprint"] = "";
+        }
+        if (!("protocol" in $$source)) {
+            this["protocol"] = "";
+        }
+        if (!("port" in $$source)) {
+            this["port"] = 0;
+        }
+        if (!("serviceType" in $$source)) {
+            this["serviceType"] = "";
+        }
+        if (!("localIp" in $$source)) {
+            this["localIp"] = "";
+        }
+        if (!("includeSelf" in $$source)) {
+            this["includeSelf"] = false;
+        }
+
+        Object.assign(this, $$source);
+    }
+
+    /**
+     * Creates a new MDNSUpdateConfigOptions instance from a string or object.
+     */
+    static createFrom($$source: any = {}): MDNSUpdateConfigOptions {
+        let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
+        return new MDNSUpdateConfigOptions($$parsedSource as Partial<MDNSUpdateConfigOptions>);
+    }
 }
 
-export interface P2PGatherOptions {
+export class P2PGatherOptions {
     "deviceId": string;
     "deviceName": string;
     "platform": string;
     "timeoutMs": number;
+
+    /** Creates a new P2PGatherOptions instance. */
+    constructor($$source: Partial<P2PGatherOptions> = {}) {
+        if (!("deviceId" in $$source)) {
+            this["deviceId"] = "";
+        }
+        if (!("deviceName" in $$source)) {
+            this["deviceName"] = "";
+        }
+        if (!("platform" in $$source)) {
+            this["platform"] = "";
+        }
+        if (!("timeoutMs" in $$source)) {
+            this["timeoutMs"] = 0;
+        }
+
+        Object.assign(this, $$source);
+    }
+
+    /**
+     * Creates a new P2PGatherOptions instance from a string or object.
+     */
+    static createFrom($$source: any = {}): P2PGatherOptions {
+        let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
+        return new P2PGatherOptions($$parsedSource as Partial<P2PGatherOptions>);
+    }
 }
 
-export interface PickedFileInfo {
+export class PickedFileInfo {
     "path": string;
     "name": string;
     "size": number;
     "mimeType": string;
+
+    /** Creates a new PickedFileInfo instance. */
+    constructor($$source: Partial<PickedFileInfo> = {}) {
+        if (!("path" in $$source)) {
+            this["path"] = "";
+        }
+        if (!("name" in $$source)) {
+            this["name"] = "";
+        }
+        if (!("size" in $$source)) {
+            this["size"] = 0;
+        }
+        if (!("mimeType" in $$source)) {
+            this["mimeType"] = "";
+        }
+
+        Object.assign(this, $$source);
+    }
+
+    /**
+     * Creates a new PickedFileInfo instance from a string or object.
+     */
+    static createFrom($$source: any = {}): PickedFileInfo {
+        let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
+        return new PickedFileInfo($$parsedSource as Partial<PickedFileInfo>);
+    }
 }
 
-export interface QUICIncomingMessage {
+export class QUICIncomingMessage {
     "remoteAddr": string;
     "message": string;
+
+    /** Creates a new QUICIncomingMessage instance. */
+    constructor($$source: Partial<QUICIncomingMessage> = {}) {
+        if (!("remoteAddr" in $$source)) {
+            this["remoteAddr"] = "";
+        }
+        if (!("message" in $$source)) {
+            this["message"] = "";
+        }
+
+        Object.assign(this, $$source);
+    }
+
+    /**
+     * Creates a new QUICIncomingMessage instance from a string or object.
+     */
+    static createFrom($$source: any = {}): QUICIncomingMessage {
+        let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
+        return new QUICIncomingMessage($$parsedSource as Partial<QUICIncomingMessage>);
+    }
 }
 
-export interface QUICMessageResult {
+export class QUICMessageResult {
     "addr": string;
     "ack": string;
+
+    /** Creates a new QUICMessageResult instance. */
+    constructor($$source: Partial<QUICMessageResult> = {}) {
+        if (!("addr" in $$source)) {
+            this["addr"] = "";
+        }
+        if (!("ack" in $$source)) {
+            this["ack"] = "";
+        }
+
+        Object.assign(this, $$source);
+    }
+
+    /**
+     * Creates a new QUICMessageResult instance from a string or object.
+     */
+    static createFrom($$source: any = {}): QUICMessageResult {
+        let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
+        return new QUICMessageResult($$parsedSource as Partial<QUICMessageResult>);
+    }
 }
 
-export interface QUICPingResult {
+export class QUICPingResult {
     "addr": string;
     "rttMs": number;
+
+    /** Creates a new QUICPingResult instance. */
+    constructor($$source: Partial<QUICPingResult> = {}) {
+        if (!("addr" in $$source)) {
+            this["addr"] = "";
+        }
+        if (!("rttMs" in $$source)) {
+            this["rttMs"] = 0;
+        }
+
+        Object.assign(this, $$source);
+    }
+
+    /**
+     * Creates a new QUICPingResult instance from a string or object.
+     */
+    static createFrom($$source: any = {}): QUICPingResult {
+        let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
+        return new QUICPingResult($$parsedSource as Partial<QUICPingResult>);
+    }
 }
 
-export interface QUICSendChatOptions {
+export class QUICSendChatOptions {
     "addr": string;
     "msgId": string;
     "senderId": string;
@@ -152,9 +647,50 @@ export interface QUICSendChatOptions {
     "contentType": string;
     "replyToId": string;
     "replyPreview": string;
+
+    /** Creates a new QUICSendChatOptions instance. */
+    constructor($$source: Partial<QUICSendChatOptions> = {}) {
+        if (!("addr" in $$source)) {
+            this["addr"] = "";
+        }
+        if (!("msgId" in $$source)) {
+            this["msgId"] = "";
+        }
+        if (!("senderId" in $$source)) {
+            this["senderId"] = "";
+        }
+        if (!("senderName" in $$source)) {
+            this["senderName"] = "";
+        }
+        if (!("senderPlatform" in $$source)) {
+            this["senderPlatform"] = "";
+        }
+        if (!("content" in $$source)) {
+            this["content"] = "";
+        }
+        if (!("contentType" in $$source)) {
+            this["contentType"] = "";
+        }
+        if (!("replyToId" in $$source)) {
+            this["replyToId"] = "";
+        }
+        if (!("replyPreview" in $$source)) {
+            this["replyPreview"] = "";
+        }
+
+        Object.assign(this, $$source);
+    }
+
+    /**
+     * Creates a new QUICSendChatOptions instance from a string or object.
+     */
+    static createFrom($$source: any = {}): QUICSendChatOptions {
+        let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
+        return new QUICSendChatOptions($$parsedSource as Partial<QUICSendChatOptions>);
+    }
 }
 
-export interface QUICSendClipboardOptions {
+export class QUICSendClipboardOptions {
     "addr": string;
     "senderId": string;
     "senderName": string;
@@ -162,9 +698,44 @@ export interface QUICSendClipboardOptions {
     "contentType": string;
     "openUrl": boolean;
     "autoCopy": boolean;
+
+    /** Creates a new QUICSendClipboardOptions instance. */
+    constructor($$source: Partial<QUICSendClipboardOptions> = {}) {
+        if (!("addr" in $$source)) {
+            this["addr"] = "";
+        }
+        if (!("senderId" in $$source)) {
+            this["senderId"] = "";
+        }
+        if (!("senderName" in $$source)) {
+            this["senderName"] = "";
+        }
+        if (!("content" in $$source)) {
+            this["content"] = "";
+        }
+        if (!("contentType" in $$source)) {
+            this["contentType"] = "";
+        }
+        if (!("openUrl" in $$source)) {
+            this["openUrl"] = false;
+        }
+        if (!("autoCopy" in $$source)) {
+            this["autoCopy"] = false;
+        }
+
+        Object.assign(this, $$source);
+    }
+
+    /**
+     * Creates a new QUICSendClipboardOptions instance from a string or object.
+     */
+    static createFrom($$source: any = {}): QUICSendClipboardOptions {
+        let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
+        return new QUICSendClipboardOptions($$parsedSource as Partial<QUICSendClipboardOptions>);
+    }
 }
 
-export interface QUICSendFileOptions {
+export class QUICSendFileOptions {
     "addr": string;
     "transferId": string;
     "filePath": string;
@@ -172,21 +743,126 @@ export interface QUICSendFileOptions {
     "senderId": string;
     "senderName": string;
     "syncToClipboard": boolean;
+
+    /** Creates a new QUICSendFileOptions instance. */
+    constructor($$source: Partial<QUICSendFileOptions> = {}) {
+        if (!("addr" in $$source)) {
+            this["addr"] = "";
+        }
+        if (!("transferId" in $$source)) {
+            this["transferId"] = "";
+        }
+        if (!("filePath" in $$source)) {
+            this["filePath"] = "";
+        }
+        if (!("mimeType" in $$source)) {
+            this["mimeType"] = "";
+        }
+        if (!("senderId" in $$source)) {
+            this["senderId"] = "";
+        }
+        if (!("senderName" in $$source)) {
+            this["senderName"] = "";
+        }
+        if (!("syncToClipboard" in $$source)) {
+            this["syncToClipboard"] = false;
+        }
+
+        Object.assign(this, $$source);
+    }
+
+    /**
+     * Creates a new QUICSendFileOptions instance from a string or object.
+     */
+    static createFrom($$source: any = {}): QUICSendFileOptions {
+        let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
+        return new QUICSendFileOptions($$parsedSource as Partial<QUICSendFileOptions>);
+    }
 }
 
-export interface QUICSpeedTestOptions {
+export class QUICSpeedTestOptions {
     "addr": string;
     "direction": string;
     "durationMs": number;
     "streams": number;
+
+    /** Creates a new QUICSpeedTestOptions instance. */
+    constructor($$source: Partial<QUICSpeedTestOptions> = {}) {
+        if (!("addr" in $$source)) {
+            this["addr"] = "";
+        }
+        if (!("direction" in $$source)) {
+            this["direction"] = "";
+        }
+        if (!("durationMs" in $$source)) {
+            this["durationMs"] = 0;
+        }
+        if (!("streams" in $$source)) {
+            this["streams"] = 0;
+        }
+
+        Object.assign(this, $$source);
+    }
+
+    /**
+     * Creates a new QUICSpeedTestOptions instance from a string or object.
+     */
+    static createFrom($$source: any = {}): QUICSpeedTestOptions {
+        let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
+        return new QUICSpeedTestOptions($$parsedSource as Partial<QUICSpeedTestOptions>);
+    }
 }
 
-export interface QUICStatusResult {
+export class QUICStatusResult {
     "running": boolean;
     "port": number;
+
+    /** Creates a new QUICStatusResult instance. */
+    constructor($$source: Partial<QUICStatusResult> = {}) {
+        if (!("running" in $$source)) {
+            this["running"] = false;
+        }
+        if (!("port" in $$source)) {
+            this["port"] = 0;
+        }
+
+        Object.assign(this, $$source);
+    }
+
+    /**
+     * Creates a new QUICStatusResult instance from a string or object.
+     */
+    static createFrom($$source: any = {}): QUICStatusResult {
+        let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
+        return new QUICStatusResult($$parsedSource as Partial<QUICStatusResult>);
+    }
 }
 
-export interface SharelibErrorEvent {
+export class SharelibErrorEvent {
     "code": number;
     "error": string;
+
+    /** Creates a new SharelibErrorEvent instance. */
+    constructor($$source: Partial<SharelibErrorEvent> = {}) {
+        if (!("code" in $$source)) {
+            this["code"] = 0;
+        }
+        if (!("error" in $$source)) {
+            this["error"] = "";
+        }
+
+        Object.assign(this, $$source);
+    }
+
+    /**
+     * Creates a new SharelibErrorEvent instance from a string or object.
+     */
+    static createFrom($$source: any = {}): SharelibErrorEvent {
+        let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
+        return new SharelibErrorEvent($$parsedSource as Partial<SharelibErrorEvent>);
+    }
 }
+
+// Private type creation functions
+const $$createType0 = sharelib$0.MDNSDevice.createFrom;
+const $$createType1 = $Create.Array($$createType0);

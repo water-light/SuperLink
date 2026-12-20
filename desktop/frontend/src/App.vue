@@ -53,6 +53,11 @@ import DesktopChatPanel from './components/DesktopChatPanel.vue'
 import DesktopP2PPanel from './components/DesktopP2PPanel.vue'
 import { useChatStore } from './stores/chat'
 import { formatHostPort, useDeviceStore } from './stores/device'
+import {
+  isPopupAlertEnabled,
+  isSoundAlertEnabled,
+  playIncomingMessageChime,
+} from './utils/notifySound'
 import type {
   ClipboardItem,
   ClipboardItemType,
@@ -95,6 +100,52 @@ function showToast(msg: string) {
   toastTimer = setTimeout(() => {
     toastMessage.value = ''
   }, 2200)
+}
+
+interface IncomingChatPopup {
+  peerId: string
+  senderName: string
+  preview: string
+  stickerEmoji?: string
+  previewDataUrl?: string
+  at: number
+}
+
+const chatPopup = ref<IncomingChatPopup | null>(null)
+let chatPopupTimer: ReturnType<typeof setTimeout> | null = null
+
+function triggerIncomingChatAlert(popup: IncomingChatPopup) {
+  const soundOn = isSoundAlertEnabled()
+  const popupOn = isPopupAlertEnabled()
+
+  if (soundOn) {
+    playIncomingMessageChime()
+  }
+
+  // Trigger Windows taskbar flash + native Windows balloon toast when window is unfocused/minimized
+  void SharelibService.NotifyDesktopMessage(
+    `来自 ${popup.senderName} 的新消息`,
+    popup.preview,
+    soundOn,
+    popupOn,
+  ).catch(() => {})
+
+  // Show sleek in-app floating popup banner whenever user isn't actively staring at that exact thread
+  if (popupOn) {
+    chatPopup.value = popup
+    if (chatPopupTimer) clearTimeout(chatPopupTimer)
+    chatPopupTimer = setTimeout(() => {
+      chatPopup.value = null
+    }, 4800)
+  }
+}
+
+function openChatFromPopup() {
+  if (!chatPopup.value) return
+  const pid = chatPopup.value.peerId
+  chatPopup.value = null
+  chatStore.openThread(pid)
+  selectTab('chat')
 }
 
 // 弹窗状态
@@ -821,6 +872,15 @@ onMounted(async () => {
         unreadClipboardCount.value++
       }
       chatStore.handleIncomingFile(data)
+      if (isSoundAlertEnabled()) {
+        playIncomingMessageChime()
+      }
+      void SharelibService.NotifyDesktopMessage(
+        `收到来自 ${sender} 的${data.isImage ? '图片' : '文件'}`,
+        `${data.fileName} (${formatBytes(data.fileSize)})`,
+        false,
+        isPopupAlertEnabled(),
+      ).catch(() => {})
       showSyncBanner({
         title: `有新的剪贴板同步 · 来自 ${sender}`,
         subtitle: data.copiedAsImage
@@ -853,8 +913,34 @@ onMounted(async () => {
     Events.On(AppEvents.ChatReceived, (ev) => {
       const incoming = ev.data as QUICChatEvent
       const handled = chatStore.handleIncomingChat(incoming)
-      if (handled && (activeTab.value !== 'chat' || chatStore.activePeerId !== handled.peerId)) {
-        showToast(`新消息 · ${handled.msg.senderName}：${handled.msg.content.slice(0, 36)}`)
+      if (!handled) return
+      const m = handled.msg
+      const preview =
+        m.type === 'sticker'
+          ? `[表情] ${m.stickerLabel || m.stickerEmoji || '贴纸'}`
+          : m.type === 'custom_sticker'
+            ? '[自定义表情包]'
+            : m.content.slice(0, 60)
+
+      const viewingSameThread =
+        activeTab.value === 'chat' &&
+        chatStore.activePeerId === handled.peerId &&
+        document.hasFocus() &&
+        document.visibilityState === 'visible'
+
+      if (viewingSameThread) {
+        if (isSoundAlertEnabled()) {
+          playIncomingMessageChime()
+        }
+      } else {
+        triggerIncomingChatAlert({
+          peerId: handled.peerId,
+          senderName: m.senderName,
+          preview,
+          stickerEmoji: m.type === 'sticker' ? m.stickerEmoji : undefined,
+          previewDataUrl: m.type === 'custom_sticker' ? m.previewDataUrl : undefined,
+          at: m.createdAt,
+        })
       }
     }),
     Events.On(AppEvents.FilesDropped, async (ev) => {
@@ -1992,6 +2078,42 @@ onUnmounted(() => {
       <div style="font-size: 13px; opacity: 0.85; margin-top: 6px;">
         QUIC 零拷贝传输 · 大文件自动 4 流并行加速
       </div>
+    </div>
+
+    <!-- 新聊天消息悬浮弹窗（任意页面可见，支持一键直达回复） -->
+    <div v-if="chatPopup" class="chat-notify-popup" @click="openChatFromPopup">
+      <div class="chat-notify-avatar">
+        <img
+          v-if="chatPopup.previewDataUrl"
+          :src="chatPopup.previewDataUrl"
+          alt="sticker"
+          style="width: 100%; height: 100%; object-fit: cover; border-radius: 11px;"
+        />
+        <span v-else-if="chatPopup.stickerEmoji" style="font-size: 24px; line-height: 1;">
+          {{ chatPopup.stickerEmoji }}
+        </span>
+        <MessageSquare v-else :size="19" />
+      </div>
+      <div style="flex: 1; min-width: 0;">
+        <div style="display: flex; align-items: center; justify-content: space-between; gap: 6px;">
+          <span style="font-size: 13px; font-weight: 700; color: var(--text);">
+            {{ chatPopup.senderName }}
+          </span>
+          <span style="font-size: 11px; color: var(--primary); font-weight: 600;">新消息 · 点击回复</span>
+        </div>
+        <div
+          style="font-size: 12.5px; color: var(--text-muted); margin-top: 3px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;"
+        >
+          {{ chatPopup.preview }}
+        </div>
+      </div>
+      <button
+        type="button"
+        style="border: none; background: transparent; color: var(--text-muted); cursor: pointer; padding: 4px; align-self: flex-start;"
+        @click.stop="chatPopup = null"
+      >
+        <X :size="14" />
+      </button>
     </div>
 
     <!-- 新剪贴板同步悬浮提示横幅（任意页面可见） -->

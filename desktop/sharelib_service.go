@@ -775,6 +775,22 @@ func (s *SharelibService) ReadSystemClipboard() (string, error) {
 	return readSystemClipboardText()
 }
 
+func (s *SharelibService) ReadSystemClipboardFiles() ([]PickedFileInfo, error) {
+	paths, err := readSystemClipboardFiles()
+	if err != nil {
+		return nil, err
+	}
+	if len(paths) == 0 {
+		return []PickedFileInfo{}, nil
+	}
+	return s.InspectFiles(paths), nil
+}
+
+func (s *SharelibService) NotifyDesktopMessage(title string, body string, playSound bool, showSystemPopup bool) bool {
+	notifyDesktopSystem(title, body, playSound, showSystemPopup)
+	return true
+}
+
 func (s *SharelibService) WriteSystemClipboardText(text string) error {
 	return s.writeSystemTextSuppressed(text)
 }

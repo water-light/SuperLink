@@ -6,7 +6,7 @@ export {
     SharelibService
 };
 
-export type {
+export {
     DesktopClipboardEvent,
     DesktopFileEvent,
     EchoResult,

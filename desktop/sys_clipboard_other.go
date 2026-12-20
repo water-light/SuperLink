@@ -62,3 +62,11 @@ func openLocalFile(filePath string) error {
 	return exec.Command("xdg-open", filePath).Start()
 }
 
+func readSystemClipboardFiles() ([]string, error) {
+	return nil, nil
+}
+
+func notifyDesktopSystem(title, body string, playSound bool, showSystemPopup bool) {
+	// No-op on non-Windows platforms
+}
+

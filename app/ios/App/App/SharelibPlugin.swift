@@ -1,8 +1,10 @@
 import Foundation
 import Darwin
 import UIKit
+import AudioToolbox
 import AVFoundation
 import PhotosUI
+import UserNotifications
 import Vision
 import UniformTypeIdentifiers
 import Capacitor
@@ -40,6 +42,7 @@ public class SharelibPlugin: CAPPlugin, CAPBridgedPlugin {
         CAPPluginMethod(name: "p2pConnect", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "p2pPunch", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "scanQrCode", returnType: CAPPluginReturnPromise),
+        CAPPluginMethod(name: "notifyIncomingMessage", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "setClipboardAutoSync", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "getSystemClipboard", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "setSystemClipboard", returnType: CAPPluginReturnPromise),
@@ -875,6 +878,39 @@ public class SharelibPlugin: CAPPlugin, CAPBridgedPlugin {
             }
             scanner.modalPresentationStyle = .fullScreen
             presenter.present(scanner, animated: true)
+        }
+    }
+
+    @objc func notifyIncomingMessage(_ call: CAPPluginCall) {
+        let title = call.getString("title") ?? "SuperLink 新消息"
+        let body = call.getString("body") ?? ""
+        let playSound = call.getBool("playSound") ?? true
+        let showBanner = call.getBool("showBanner") ?? true
+
+        DispatchQueue.main.async {
+            if playSound {
+                // Standard crisp iOS incoming message chime (SMS Received tone 1007)
+                AudioServicesPlaySystemSound(1007)
+            }
+            if showBanner && UIApplication.shared.applicationState != .active {
+                let center = UNUserNotificationCenter.current()
+                center.requestAuthorization(options: [.alert, .sound, .badge]) { granted, _ in
+                    guard granted else { return }
+                    let content = UNMutableNotificationContent()
+                    content.title = title
+                    content.body = body
+                    if playSound {
+                        content.sound = .default
+                    }
+                    let req = UNNotificationRequest(
+                        identifier: "sl_msg_\(UUID().uuidString)",
+                        content: content,
+                        trigger: nil
+                    )
+                    center.add(req, withCompletionHandler: nil)
+                }
+            }
+            call.resolve(["ok": true])
         }
     }
 

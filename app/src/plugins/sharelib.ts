@@ -364,6 +364,12 @@ export interface SharelibPlugin {
   p2pConnect(options: { remoteToken: string; timeoutMs?: number }): Promise<P2PConnectResult>
   p2pPunch(options: { remoteToken: string; durationMs?: number }): Promise<P2PConnectResult>
   scanQrCode(): Promise<{ text: string; cancelled: boolean }>
+  notifyIncomingMessage(options: {
+    title: string
+    body: string
+    playSound?: boolean
+    showBanner?: boolean
+  }): Promise<{ ok: boolean }>
 
   addListener(
     eventName: 'message',

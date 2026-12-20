@@ -1,12 +1,18 @@
 package com.superlink.app;
 
 import android.app.Activity;
+import android.app.NotificationChannel;
+import android.app.NotificationManager;
+import android.app.PendingIntent;
 import android.content.ClipData;
 import android.content.ClipboardManager;
 import android.content.ContentResolver;
 import android.content.Context;
 import android.content.Intent;
+import android.content.pm.PackageManager;
 import android.database.Cursor;
+import android.media.Ringtone;
+import android.media.RingtoneManager;
 import android.net.ConnectivityManager;
 import android.net.LinkAddress;
 import android.net.LinkProperties;
@@ -25,6 +31,8 @@ import android.webkit.MimeTypeMap;
 import androidx.activity.result.ActivityResult;
 import androidx.annotation.NonNull;
 import androidx.annotation.Nullable;
+import androidx.core.app.NotificationCompat;
+import androidx.core.content.ContextCompat;
 import androidx.core.content.FileProvider;
 import com.getcapacitor.JSArray;
 import com.getcapacitor.JSObject;
@@ -643,6 +651,84 @@ public class SharelibPlugin extends Plugin {
         ret.put("text", "");
         ret.put("cancelled", true);
         call.resolve(ret);
+    }
+
+    private static final String CHAT_NOTIFY_CHANNEL_ID = "superlink_chat_messages";
+
+    @PluginMethod
+    public void notifyIncomingMessage(PluginCall call) {
+        final String title = call.getString("title", "SuperLink 新消息");
+        final String body = call.getString("body", "");
+        final boolean playSound = call.getBoolean("playSound", true);
+        final boolean showBanner = call.getBoolean("showBanner", true);
+
+        mainHandler.post(() -> {
+            try {
+                Context ctx = getContext();
+                if (ctx == null) {
+                    call.resolve();
+                    return;
+                }
+
+                if (playSound) {
+                    try {
+                        Uri uri = RingtoneManager.getDefaultUri(RingtoneManager.TYPE_NOTIFICATION);
+                        if (uri != null) {
+                            Ringtone ringtone = RingtoneManager.getRingtone(ctx, uri);
+                            if (ringtone != null) {
+                                ringtone.play();
+                            }
+                        }
+                    } catch (Throwable ignored) {
+                        // Ignore ringtone restriction
+                    }
+                }
+
+                if (showBanner) {
+                    boolean canPost = Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU
+                        || ContextCompat.checkSelfPermission(ctx, android.Manifest.permission.POST_NOTIFICATIONS)
+                            == PackageManager.PERMISSION_GRANTED;
+                    if (canPost) {
+                        NotificationManager nm = (NotificationManager) ctx.getSystemService(Context.NOTIFICATION_SERVICE);
+                        if (nm != null) {
+                            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                                NotificationChannel ch = new NotificationChannel(
+                                    CHAT_NOTIFY_CHANNEL_ID,
+                                    "SuperLink 消息提醒",
+                                    NotificationManager.IMPORTANCE_HIGH
+                                );
+                                ch.enableVibration(true);
+                                nm.createNotificationChannel(ch);
+                            }
+
+                            Intent launch = new Intent(ctx, MainActivity.class);
+                            launch.setFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP | Intent.FLAG_ACTIVITY_CLEAR_TOP);
+                            int piFlags = PendingIntent.FLAG_UPDATE_CURRENT;
+                            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+                                piFlags |= PendingIntent.FLAG_IMMUTABLE;
+                            }
+                            PendingIntent pi = PendingIntent.getActivity(ctx, 2048, launch, piFlags);
+
+                            NotificationCompat.Builder builder = new NotificationCompat.Builder(ctx, CHAT_NOTIFY_CHANNEL_ID)
+                                .setSmallIcon(ctx.getApplicationInfo().icon)
+                                .setContentTitle(title != null ? title : "SuperLink 新消息")
+                                .setContentText(body != null ? body : "")
+                                .setPriority(NotificationCompat.PRIORITY_HIGH)
+                                .setCategory(NotificationCompat.CATEGORY_MESSAGE)
+                                .setAutoCancel(true)
+                                .setContentIntent(pi);
+
+                            nm.notify((int) (System.currentTimeMillis() & 0x7fff), builder.build());
+                        }
+                    }
+                }
+            } catch (Throwable ignored) {
+                // Never fail chat flow on notification errors
+            }
+            JSObject ret = new JSObject();
+            ret.put("ok", true);
+            call.resolve(ret);
+        });
     }
 
     private JSObject describeUri(@NonNull Context ctx, @NonNull Uri uri) {

@@ -19,7 +19,17 @@ import { useUiStore } from '@/stores/ui'
 import { parseStickerPayload, type BuiltinSticker } from '@/utils/stickers'
 
 const STORAGE_KEY = 'superlink-app:chat:v1'
+const ALERT_ENABLED_KEY = 'superlink-app:chat-alert:v1'
 const MAX_MSGS_PER_PEER = 200
+
+export interface MobileChatPopup {
+  peerId: string
+  senderName: string
+  preview: string
+  stickerEmoji?: string
+  previewDataUrl?: string
+  at: number
+}
 
 interface PersistedChatState {
   messagesByPeer: Record<string, ChatMessage[]>
@@ -90,6 +100,56 @@ export const useChatStore = defineStore('chat', () => {
   const metaByPeer = ref<Record<string, ChatThreadMeta>>(initial.metaByPeer)
   const unreadByPeer = ref<Record<string, number>>({})
   const activeDetailPeerId = ref<string | null>(null)
+  const alertEnabled = ref<boolean>(
+    (() => {
+      try {
+        return localStorage.getItem(ALERT_ENABLED_KEY) !== 'false'
+      } catch {
+        return true
+      }
+    })(),
+  )
+  const incomingPopup = ref<MobileChatPopup | null>(null)
+  let popupTimer: ReturnType<typeof setTimeout> | null = null
+
+  function toggleAlertEnabled(): boolean {
+    alertEnabled.value = !alertEnabled.value
+    try {
+      localStorage.setItem(ALERT_ENABLED_KEY, String(alertEnabled.value))
+    } catch {
+      // ignore
+    }
+    return alertEnabled.value
+  }
+
+  function dismissIncomingPopup() {
+    incomingPopup.value = null
+    if (popupTimer) {
+      clearTimeout(popupTimer)
+      popupTimer = null
+    }
+  }
+
+  function notifyNewIncoming(popup: MobileChatPopup, isViewingNow: boolean) {
+    if (!alertEnabled.value) return
+
+    if (Capacitor.isNativePlatform()) {
+      void Sharelib.notifyIncomingMessage({
+        title: `来自 ${popup.senderName} 的新消息`,
+        body: popup.preview,
+        playSound: true,
+        showBanner: !isViewingNow,
+      }).catch(() => {})
+    }
+
+    if (!isViewingNow) {
+      incomingPopup.value = popup
+      if (popupTimer) clearTimeout(popupTimer)
+      popupTimer = setTimeout(() => {
+        incomingPopup.value = null
+      }, 4200)
+    }
+  }
 
   function persist() {
     try {
@@ -666,8 +726,18 @@ export const useChatStore = defineStore('chat', () => {
       void sendReadReceipt(peerId)
     } else {
       unreadByPeer.value[peerId] = (unreadByPeer.value[peerId] ?? 0) + 1
-      uiStore.showToast(`${senderName}：${formatPreview(msg).slice(0, 28)}`, 2400)
     }
+    notifyNewIncoming(
+      {
+        peerId,
+        senderName,
+        preview: formatPreview(msg),
+        stickerEmoji: msg.type === 'sticker' ? msg.stickerEmoji : undefined,
+        previewDataUrl: msg.type === 'custom_sticker' ? msg.previewDataUrl : undefined,
+        at: ts,
+      },
+      isViewingNow,
+    )
   }
 
   function handleIncomingFile(ev: QUICFileReceivedEvent) {
@@ -709,6 +779,15 @@ export const useChatStore = defineStore('chat', () => {
     } else {
       unreadByPeer.value[peerId] = (unreadByPeer.value[peerId] ?? 0) + 1
     }
+    notifyNewIncoming(
+      {
+        peerId,
+        senderName,
+        preview: formatPreview(msg),
+        at: ts,
+      },
+      isViewingNow,
+    )
   }
 
   function handleTransferProgress(prog: QUICTransferProgressEvent) {
@@ -751,6 +830,10 @@ export const useChatStore = defineStore('chat', () => {
     metaByPeer,
     unreadByPeer,
     totalUnread,
+    alertEnabled,
+    incomingPopup,
+    toggleAlertEnabled,
+    dismissIncomingPopup,
     conversationList,
     getPeerOrFallback,
     getMessages,
