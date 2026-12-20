@@ -14,6 +14,15 @@ import {
   type QualityTier,
 } from '@/utils/callAdaptive'
 import {
+  applyCodecPreferences,
+  detectDeviceCodecCapabilities,
+  enhanceSdpForWeakNetwork,
+  inspectNegotiatedProtection,
+  normalizeCodecShortName,
+  type CodecStrategy,
+  type DeviceCodecCapabilities,
+} from '@/utils/callCodecs'
+import {
   playCallConnectedCue,
   playCallEndedCue,
   startIncomingRingtone,
@@ -59,6 +68,11 @@ export interface CallNetworkStats {
   remoteAudioLevel: number
   audioCodec: string
   videoCodec: string
+  videoSvcMode: string
+  audioRedEnabled: boolean
+  audioFecEnabled: boolean
+  audioDtxEnabled: boolean
+  videoFecEnabled: boolean
   qualityTier: QualityTier
   qualityLabel: string
 }
@@ -71,6 +85,17 @@ export interface CustomRelayConfig {
 }
 
 const RELAY_STORAGE_KEY = 'superlink-app:rtc-relay:v1'
+const CODEC_STRATEGY_STORAGE_KEY = 'superlink-app:rtc-codec-strategy:v1'
+
+function loadCodecStrategy(): CodecStrategy {
+  try {
+    const raw = localStorage.getItem(CODEC_STRATEGY_STORAGE_KEY)
+    if (raw === 'power_save' || raw === 'weak_net') return raw
+  } catch {
+    // ignore
+  }
+  return 'weak_net'
+}
 
 const DEFAULT_STUN_SERVERS: RTCIceServer[] = [
   { urls: 'stun:stun.miwifi.com:3478' },
@@ -127,35 +152,27 @@ function classifyCandidatePath(localType?: string, remoteType?: string, remoteAd
   return { pathType: 'unknown', pathLabel: 'P2P 直连' }
 }
 
-function isLegacyChromiumWebView(): boolean {
-  if (typeof navigator === 'undefined') return false
-  const m = /Chrome\/(\d+)/.exec(navigator.userAgent || '')
-  return Boolean(m && Number(m[1]) > 0 && Number(m[1]) < 90)
-}
-
-function preferH264Codec(pc: RTCPeerConnection) {
-  try {
-    // Legacy Chromium (< 90, e.g. Android WebView 83) has RTX/profile bugs in setCodecPreferences;
-    // let native SDP negotiation pick H.264/VP8 cleanly on those engines.
-    if (isLegacyChromiumWebView()) return
-    if (typeof RTCRtpSender === 'undefined' || typeof RTCRtpSender.getCapabilities !== 'function') {
-      return
-    }
-    const caps = RTCRtpSender.getCapabilities('video')
-    if (!caps?.codecs?.length) return
-    const h264 = caps.codecs.filter((c) => c.mimeType.toLowerCase() === 'video/h264')
-    if (h264.length === 0) return
-    const others = caps.codecs.filter((c) => c.mimeType.toLowerCase() !== 'video/h264')
-    for (const t of pc.getTransceivers()) {
-      if (
-        (t.sender?.track?.kind === 'video' || t.receiver?.track?.kind === 'video') &&
-        typeof t.setCodecPreferences === 'function'
-      ) {
-        t.setCodecPreferences([...h264, ...others])
-      }
-    }
-  } catch {
-    // Graceful no-op on older WebViews
+function emptyCallStats(): CallNetworkStats {
+  return {
+    pathType: 'unknown',
+    pathLabel: '准备连接',
+    rttMs: null,
+    packetLossPct: 0,
+    jitterMs: null,
+    resolution: '',
+    bitrateKbps: null,
+    txBitrateKbps: null,
+    localAudioLevel: 0,
+    remoteAudioLevel: 0,
+    audioCodec: '',
+    videoCodec: '',
+    videoSvcMode: '',
+    audioRedEnabled: false,
+    audioFecEnabled: false,
+    audioDtxEnabled: false,
+    videoFecEnabled: false,
+    qualityTier: 'high',
+    qualityLabel: QUALITY_PROFILES.high.shortLabel,
   }
 }
 
@@ -182,23 +199,10 @@ export const useCallStore = defineStore('call', () => {
 
   const localStream = shallowRef<MediaStream | null>(null)
   const remoteStream = shallowRef<MediaStream | null>(null)
-  const stats = ref<CallNetworkStats>({
-    pathType: 'unknown',
-    pathLabel: '准备连接',
-    rttMs: null,
-    packetLossPct: 0,
-    jitterMs: null,
-    resolution: '',
-    bitrateKbps: null,
-    txBitrateKbps: null,
-    localAudioLevel: 0,
-    remoteAudioLevel: 0,
-    audioCodec: '',
-    videoCodec: '',
-    qualityTier: 'high',
-    qualityLabel: QUALITY_PROFILES.high.shortLabel,
-  })
+  const stats = ref<CallNetworkStats>(emptyCallStats())
   const qualityMode = ref<QualityMode>('auto')
+  const codecStrategy = ref<CodecStrategy>(loadCodecStrategy())
+  const deviceCodecs = ref<DeviceCodecCapabilities>(detectDeviceCodecCapabilities())
   const relayConfig = ref<CustomRelayConfig>(loadRelayConfig())
 
   const adaptiveCtrl = new AdaptiveQualityController()
@@ -216,6 +220,8 @@ export const useCallStore = defineStore('call', () => {
   let lastStatsTs = 0
   let hasConnected = false
   let initialProfileApplied = false
+  let appliedSvcMode = ''
+  let lastAppliedVideoCodec = ''
 
   const isInCall = computed(() => phase.value !== 'idle' && phase.value !== 'ended')
   const formattedDuration = computed(() => formatDuration(durationSeconds.value))
@@ -391,6 +397,8 @@ export const useCallStore = defineStore('call', () => {
     lastPacketsLost = 0
     lastStatsTs = 0
     initialProfileApplied = false
+    appliedSvcMode = ''
+    lastAppliedVideoCodec = ''
     adaptiveCtrl.reset('high')
   }
 
@@ -427,24 +435,24 @@ export const useCallStore = defineStore('call', () => {
       remoteAudioMuted.value = false
       remoteVideoMuted.value = false
       hasConnected = false
-      stats.value = {
-        pathType: 'unknown',
-        pathLabel: '准备连接',
-        rttMs: null,
-        packetLossPct: 0,
-        jitterMs: null,
-        resolution: '',
-        bitrateKbps: null,
-        txBitrateKbps: null,
-        localAudioLevel: 0,
-        remoteAudioLevel: 0,
-        audioCodec: '',
-        videoCodec: '',
-        qualityTier: 'high',
-        qualityLabel: QUALITY_PROFILES.high.shortLabel,
-      }
+      stats.value = emptyCallStats()
       qualityMode.value = 'auto'
     }, 1500)
+  }
+
+  function setCodecStrategy(next: CodecStrategy) {
+    codecStrategy.value = next
+    try {
+      localStorage.setItem(CODEC_STRATEGY_STORAGE_KEY, next)
+    } catch {
+      // ignore
+    }
+    uiStore.showToast(
+      next === 'weak_net'
+        ? '已切换为弱网超清编码（AV1 / VP9 SVC），下次通话生效'
+        : '已切换为硬编省电模式（H.265 / H.264），下次通话生效',
+      2200,
+    )
   }
 
   function setQualityMode(mode: QualityMode) {
@@ -458,7 +466,12 @@ export const useCallStore = defineStore('call', () => {
       qualityLabel: prof.shortLabel,
     }
     if (pc) {
-      void applySenderQualityProfile(pc, prof)
+      void applySenderQualityProfile(pc, prof, {
+        videoCodec: stats.value.videoCodec,
+        enableSvc: codecStrategy.value === 'weak_net',
+      }).then((res) => {
+        if (res.svcMode) appliedSvcMode = res.svcMode
+      })
     }
     uiStore.showToast(
       mode === 'auto' ? '已切换为智能自适应音画质' : `已切换为${prof.label}模式`,
@@ -528,6 +541,9 @@ export const useCallStore = defineStore('call', () => {
       let height = 0
       let audioCodecId = ''
       let videoCodecId = ''
+      let outAudioCodecId = ''
+      let outVideoCodecId = ''
+      let observedSvcMode = ''
       let localAudioLevel = 0
       let remoteAudioLevel = 0
 
@@ -535,7 +551,7 @@ export const useCallStore = defineStore('call', () => {
         const type = String(stat.type || '')
         if (type === 'codec') {
           const mime = String(stat.mimeType || '')
-          const shortName = mime.includes('/') ? mime.split('/')[1]!.toUpperCase() : mime.toUpperCase()
+          const shortName = normalizeCodecShortName(mime)
           if (shortName) codecs.set(String(stat.id || ''), shortName)
         } else if (type === 'media-source' && stat.kind === 'audio') {
           if (typeof stat.audioLevel === 'number') {
@@ -593,6 +609,15 @@ export const useCallStore = defineStore('call', () => {
           }
         } else if (type === 'outbound-rtp') {
           if (typeof stat.bytesSent === 'number') bytesSent += stat.bytesSent
+          const kind = String(stat.kind || stat.mediaType || '')
+          if (kind === 'audio' && typeof stat.codecId === 'string') {
+            outAudioCodecId = stat.codecId
+          } else if (kind === 'video') {
+            if (typeof stat.codecId === 'string') outVideoCodecId = stat.codecId
+            if (typeof stat.scalabilityMode === 'string' && stat.scalabilityMode) {
+              observedSvcMode = stat.scalabilityMode
+            }
+          }
         } else if (type === 'remote-inbound-rtp') {
           if (typeof stat.fractionLost === 'number' && stat.fractionLost > remoteLossRatio) {
             remoteLossRatio = stat.fractionLost
@@ -650,6 +675,20 @@ export const useCallStore = defineStore('call', () => {
         }
       }
 
+      const rawAudioCodec =
+        (audioCodecId && codecs.get(audioCodecId)) ||
+        (outAudioCodecId && codecs.get(outAudioCodecId)) ||
+        stats.value.audioCodec ||
+        'OPUS'
+      const rawVideoCodec =
+        (videoCodecId && codecs.get(videoCodecId)) ||
+        (outVideoCodecId && codecs.get(outVideoCodecId)) ||
+        stats.value.videoCodec ||
+        ''
+      const prot = inspectNegotiatedProtection(
+        pc.remoteDescription?.sdp || pc.localDescription?.sdp,
+      )
+
       // First connected tick: jump straight to LAN ultra or P2P high
       if (!initialProfileApplied) {
         initialProfileApplied = true
@@ -660,7 +699,13 @@ export const useCallStore = defineStore('call', () => {
               ? 'ultra'
               : 'high'
         adaptiveCtrl.reset(startTier)
-        void applySenderQualityProfile(pc, QUALITY_PROFILES[startTier])
+        lastAppliedVideoCodec = rawVideoCodec
+        void applySenderQualityProfile(pc, QUALITY_PROFILES[startTier], {
+          videoCodec: rawVideoCodec,
+          enableSvc: codecStrategy.value === 'weak_net',
+        }).then((res) => {
+          if (res.svcMode) appliedSvcMode = res.svcMode
+        })
       } else {
         const decision = adaptiveCtrl.step(
           {
@@ -673,13 +718,21 @@ export const useCallStore = defineStore('call', () => {
           },
           qualityMode.value,
         )
-        if (decision.changed) {
+        const codecNewlyDetected = Boolean(rawVideoCodec && rawVideoCodec !== lastAppliedVideoCodec)
+        if (decision.changed || codecNewlyDetected) {
+          lastAppliedVideoCodec = rawVideoCodec
           const prof = QUALITY_PROFILES[decision.tier]
-          void applySenderQualityProfile(pc, prof)
+          void applySenderQualityProfile(pc, prof, {
+            videoCodec: rawVideoCodec,
+            enableSvc: codecStrategy.value === 'weak_net',
+          }).then((res) => {
+            if (res.svcMode) appliedSvcMode = res.svcMode
+          })
         }
       }
 
       const activeTier = adaptiveCtrl.tier
+      const displayAudioCodec = rawAudioCodec === 'RED' ? 'OPUS' : rawAudioCodec
       stats.value = {
         pathType,
         pathLabel,
@@ -691,11 +744,13 @@ export const useCallStore = defineStore('call', () => {
         txBitrateKbps,
         localAudioLevel,
         remoteAudioLevel,
-        audioCodec: (audioCodecId && codecs.get(audioCodecId)) || stats.value.audioCodec || 'OPUS',
-        videoCodec:
-          (videoCodecId && codecs.get(videoCodecId)) ||
-          stats.value.videoCodec ||
-          (mediaType.value === 'video' ? 'H264' : ''),
+        audioCodec: displayAudioCodec,
+        videoCodec: rawVideoCodec || (mediaType.value === 'video' ? 'VP9' : ''),
+        videoSvcMode: observedSvcMode || appliedSvcMode,
+        audioRedEnabled: prot.audioRed || rawAudioCodec === 'RED',
+        audioFecEnabled: prot.audioFec,
+        audioDtxEnabled: prot.audioDtx,
+        videoFecEnabled: prot.videoFec || prot.videoRtx,
         qualityTier: activeTier,
         qualityLabel: QUALITY_PROFILES[activeTier].shortLabel,
       }
@@ -732,7 +787,7 @@ export const useCallStore = defineStore('call', () => {
         }
       }
     } else {
-      preferH264Codec(conn)
+      applyCodecPreferences(conn, codecStrategy.value)
     }
   }
 
@@ -1200,7 +1255,18 @@ export const useCallStore = defineStore('call', () => {
           offerToReceiveAudio: true,
           offerToReceiveVideo: mediaType.value === 'video',
         })
-        await pc.setLocalDescription(offer)
+        const enhancedOfferSdp = offer.sdp
+          ? enhanceSdpForWeakNetwork(offer.sdp, {
+              strategy: codecStrategy.value,
+              reorderVideo: true,
+              isLan: !target.ip.includes(':'),
+            })
+          : offer.sdp
+        try {
+          await pc.setLocalDescription({ type: offer.type, sdp: enhancedOfferSdp })
+        } catch {
+          await pc.setLocalDescription(offer)
+        }
         await sendSignal(target, {
           kind: 'offer',
           callId: sig.callId,
@@ -1223,7 +1289,18 @@ export const useCallStore = defineStore('call', () => {
         attachLocalTracks(pc, false)
         await flushPendingIce()
         const answer = await pc.createAnswer()
-        await pc.setLocalDescription(answer)
+        const enhancedAnswerSdp = answer.sdp
+          ? enhanceSdpForWeakNetwork(answer.sdp, {
+              strategy: codecStrategy.value,
+              reorderVideo: false,
+              isLan: !target.ip.includes(':'),
+            })
+          : answer.sdp
+        try {
+          await pc.setLocalDescription({ type: answer.type, sdp: enhancedAnswerSdp })
+        } catch {
+          await pc.setLocalDescription(answer)
+        }
         await sendSignal(target, {
           kind: 'answer',
           callId: sig.callId,
@@ -1280,9 +1357,12 @@ export const useCallStore = defineStore('call', () => {
     remoteStream,
     stats,
     qualityMode,
+    codecStrategy,
+    deviceCodecs,
     relayConfig,
     isInCall,
     setQualityMode,
+    setCodecStrategy,
     saveRelayConfig,
     startCall,
     acceptIncomingCall,

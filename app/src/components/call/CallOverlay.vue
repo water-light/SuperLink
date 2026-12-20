@@ -145,9 +145,29 @@ const qualityDotClass = computed(() => {
 const codecSummary = computed(() => {
   const s = callStore.stats
   const list: string[] = []
-  if (isVideoCall.value && s.videoCodec) list.push(s.videoCodec)
+  if (isVideoCall.value && s.videoCodec) {
+    list.push(s.videoSvcMode ? `${s.videoCodec}·${s.videoSvcMode}` : s.videoCodec)
+  }
   if (s.audioCodec) list.push(s.audioCodec)
   return list.join(' + ') || 'OPUS'
+})
+
+const protectionBadges = computed(() => {
+  const s = callStore.stats
+  const tags: string[] = []
+  if (isVideoCall.value && s.videoSvcMode) tags.push(`SVC ${s.videoSvcMode}`)
+  if (s.audioRedEnabled) tags.push('RED 冗余')
+  if (s.audioFecEnabled) tags.push('Opus FEC')
+  if (s.audioDtxEnabled) tags.push('DTX 省流')
+  if (isVideoCall.value && s.videoFecEnabled) tags.push('视频抗丢包')
+  return tags
+})
+
+const supportedCodecsHint = computed(() => {
+  const caps = callStore.deviceCodecs
+  const list = [...caps.videoCodecs]
+  if (caps.supportsAudioRed) list.push('RED')
+  return list.join(' · ')
 })
 
 watch(
@@ -264,9 +284,19 @@ watch(
       <div class="flex items-center justify-between mb-2">
         <div class="flex items-center font-semibold text-white/95">
           <Wifi class="w-3.5 h-3.5 mr-1.5 text-emerald-400" />
-          <span>实时音画质自适应</span>
+          <span>弱网编码与音画质</span>
         </div>
-        <span class="text-[11px] font-mono text-white/65">{{ codecSummary }}</span>
+        <span class="text-[11px] font-mono text-emerald-300">{{ codecSummary }}</span>
+      </div>
+
+      <div v-if="protectionBadges.length > 0" class="flex flex-wrap items-center mb-2.5">
+        <span
+          v-for="tag in protectionBadges"
+          :key="tag"
+          class="inline-block mr-1.5 mb-1 px-2 py-0.5 rounded-full bg-emerald-500/15 border border-emerald-400/30 text-[10px] font-mono text-emerald-200"
+        >
+          {{ tag }}
+        </span>
       </div>
 
       <div class="grid grid-cols-3 gap-2 mb-3 text-center">
@@ -323,7 +353,7 @@ watch(
         </div>
       </div>
 
-      <div class="grid grid-cols-4 gap-1.5">
+      <div class="grid grid-cols-4 gap-1.5 mb-2.5">
         <button
           v-for="opt in qualityOptions"
           :key="opt.value"
@@ -338,6 +368,39 @@ watch(
         >
           {{ opt.label }}
         </button>
+      </div>
+
+      <div class="pt-2 border-t border-white/10">
+        <div class="flex items-center justify-between text-[10px] text-white/55 mb-1.5">
+          <span>编码偏好（下次通话生效）</span>
+          <span class="font-mono truncate max-w-[54%]">支持: {{ supportedCodecsHint }}</span>
+        </div>
+        <div class="grid grid-cols-2 gap-1.5">
+          <button
+            type="button"
+            class="py-1.5 px-2 rounded-xl text-[11px] font-semibold transition-colors whitespace-nowrap"
+            :class="
+              callStore.codecStrategy === 'weak_net'
+                ? 'bg-emerald-500/85 text-white'
+                : 'bg-white/10 text-white/75'
+            "
+            @click="callStore.setCodecStrategy('weak_net')"
+          >
+            弱网超清 (AV1/VP9)
+          </button>
+          <button
+            type="button"
+            class="py-1.5 px-2 rounded-xl text-[11px] font-semibold transition-colors whitespace-nowrap"
+            :class="
+              callStore.codecStrategy === 'power_save'
+                ? 'bg-emerald-500/85 text-white'
+                : 'bg-white/10 text-white/75'
+            "
+            @click="callStore.setCodecStrategy('power_save')"
+          >
+            硬编省电 (H.265/H.264)
+          </button>
+        </div>
       </div>
     </div>
 

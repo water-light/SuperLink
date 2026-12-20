@@ -1,5 +1,16 @@
+import { isHighEfficiencyVideoCodec, supportsSvcForCodec } from './callCodecs'
+
 export type QualityTier = 'ultra' | 'high' | 'medium' | 'low'
 export type QualityMode = 'auto' | QualityTier
+
+export interface SenderQualityOptions {
+  videoCodec?: string
+  enableSvc?: boolean
+}
+
+export interface AppliedQualityResult {
+  svcMode: string
+}
 
 export interface QualityProfile {
   tier: QualityTier
@@ -143,7 +154,29 @@ export class AdaptiveQualityController {
 export async function applySenderQualityProfile(
   pc: RTCPeerConnection,
   profile: QualityProfile,
-): Promise<void> {
+  options?: SenderQualityOptions,
+): Promise<AppliedQualityResult> {
+  const codecName = options?.videoCodec || ''
+  const highEff = isHighEfficiencyVideoCodec(codecName)
+  const wantSvc = options?.enableSvc !== false && supportsSvcForCodec(codecName)
+
+  let targetBitrate = profile.videoMaxBitrate
+  let targetScale = profile.videoScaleDownBy
+  let targetFps = profile.videoMaxFramerate
+  if (highEff) {
+    if (profile.tier === 'medium') {
+      targetScale = 1.25
+      targetFps = 20
+      targetBitrate = 460_000
+    } else if (profile.tier === 'low') {
+      targetScale = 1.75
+      targetFps = 15
+      targetBitrate = 220_000
+    }
+  }
+
+  let appliedSvc = ''
+
   const senders = pc.getSenders()
   for (const sender of senders) {
     const kind = sender.track?.kind
@@ -155,29 +188,61 @@ export async function applySenderQualityProfile(
       continue
     }
     try {
-      const params = sender.getParameters()
-      if (!params.encodings || params.encodings.length === 0) {
-        params.encodings = [{}]
-      }
-
       if (kind === 'video') {
-        const enc = params.encodings[0]!
-        enc.maxBitrate = profile.videoMaxBitrate
-        enc.scaleResolutionDownBy = profile.videoScaleDownBy
-        enc.maxFramerate = profile.videoMaxFramerate
+        if (sender.track && 'contentHint' in sender.track) {
+          try {
+            sender.track.contentHint = profile.tier === 'ultra' ? 'detail' : 'motion'
+          } catch {
+            // ignore
+          }
+        }
+
+        const params = sender.getParameters()
+        if (!params.encodings || params.encodings.length === 0) {
+          params.encodings = [{}]
+        }
+        const enc = params.encodings[0]! as RTCRtpEncodingParameters & { scalabilityMode?: string }
+        enc.maxBitrate = targetBitrate
+        enc.scaleResolutionDownBy = targetScale
+        enc.maxFramerate = targetFps
+        if (wantSvc) {
+          enc.scalabilityMode = 'L1T3'
+        } else if ('scalabilityMode' in enc) {
+          delete enc.scalabilityMode
+        }
+
         try {
           ;(
             params as RTCRtpSendParameters & { degradationPreference?: RTCDegradationPreference }
           ).degradationPreference = profile.degradationPreference
           await sender.setParameters(params)
-        } catch {
-          const minimal = sender.getParameters()
-          if (!minimal.encodings || minimal.encodings.length === 0) {
-            minimal.encodings = [{}]
+          if (wantSvc) {
+            const verify = sender.getParameters().encodings?.[0] as
+              | (RTCRtpEncodingParameters & { scalabilityMode?: string })
+              | undefined
+            appliedSvc = verify?.scalabilityMode || 'L1T3'
           }
-          minimal.encodings[0]!.maxBitrate = profile.videoMaxBitrate
-          minimal.encodings[0]!.scaleResolutionDownBy = profile.videoScaleDownBy
-          await sender.setParameters(minimal).catch(() => {})
+        } catch {
+          const fallback = sender.getParameters()
+          if (!fallback.encodings || fallback.encodings.length === 0) {
+            fallback.encodings = [{}]
+          }
+          const fEnc = fallback.encodings[0]! as RTCRtpEncodingParameters & { scalabilityMode?: string }
+          fEnc.maxBitrate = targetBitrate
+          fEnc.scaleResolutionDownBy = targetScale
+          fEnc.maxFramerate = targetFps
+          delete fEnc.scalabilityMode
+          try {
+            await sender.setParameters(fallback)
+          } catch {
+            const minimal = sender.getParameters()
+            if (!minimal.encodings || minimal.encodings.length === 0) {
+              minimal.encodings = [{}]
+            }
+            minimal.encodings[0]!.maxBitrate = targetBitrate
+            minimal.encodings[0]!.scaleResolutionDownBy = targetScale
+            await sender.setParameters(minimal).catch(() => {})
+          }
         }
       } else if (kind === 'audio') {
         continue
@@ -186,5 +251,7 @@ export async function applySenderQualityProfile(
       // ignore unsupported setParameters
     }
   }
+
+  return { svcMode: appliedSvc }
 }
 

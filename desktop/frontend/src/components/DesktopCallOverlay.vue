@@ -81,9 +81,29 @@ const qualityDotColor = computed(() => {
 const codecSummary = computed(() => {
   const s = callStore.stats
   const list: string[] = []
-  if (isVideoCall.value && s.videoCodec) list.push(s.videoCodec)
+  if (isVideoCall.value && s.videoCodec) {
+    list.push(s.videoSvcMode ? `${s.videoCodec}·${s.videoSvcMode}` : s.videoCodec)
+  }
   if (s.audioCodec) list.push(s.audioCodec)
   return list.join(' + ') || 'OPUS'
+})
+
+const protectionBadges = computed(() => {
+  const s = callStore.stats
+  const tags: string[] = []
+  if (isVideoCall.value && s.videoSvcMode) tags.push(`SVC ${s.videoSvcMode}`)
+  if (s.audioRedEnabled) tags.push('RED 冗余')
+  if (s.audioFecEnabled) tags.push('Opus FEC')
+  if (s.audioDtxEnabled) tags.push('DTX 省流')
+  if (isVideoCall.value && s.videoFecEnabled) tags.push('视频抗丢包')
+  return tags
+})
+
+const supportedCodecsHint = computed(() => {
+  const caps = callStore.deviceCodecs
+  const list = [...caps.videoCodecs]
+  if (caps.supportsAudioRed) list.push('RED')
+  return list.join(' · ')
 })
 
 watch(
@@ -299,9 +319,15 @@ watch(
       <div v-if="showQualityPanel && callStore.phase !== 'ended'" class="call-quality-panel" @click.stop>
         <div class="call-qp-head">
           <span style="display: inline-flex; align-items: center; gap: 6px; font-weight: 600;">
-            <Wifi :size="14" style="color: #34d399" /> 音频设备与实时音画质
+            <Wifi :size="14" style="color: #34d399" /> 弱网编码与音视频设备
           </span>
-          <span class="mono" style="opacity: 0.7; font-size: 11px;">{{ codecSummary }}</span>
+          <span class="mono" style="color: #6ee7b7; font-size: 11px;">{{ codecSummary }}</span>
+        </div>
+
+        <div v-if="protectionBadges.length > 0" class="call-qp-badges">
+          <span v-for="tag in protectionBadges" :key="tag" class="call-qp-badge mono">
+            {{ tag }}
+          </span>
         </div>
 
         <div class="call-qp-devices">
@@ -397,6 +423,31 @@ watch(
           >
             {{ opt.label }}
           </button>
+        </div>
+
+        <div class="call-qp-codec-box">
+          <div class="call-qp-codec-head">
+            <span>编码偏好（下次通话生效）</span>
+            <span class="mono">支持: {{ supportedCodecsHint }}</span>
+          </div>
+          <div class="call-qp-codec-row">
+            <button
+              type="button"
+              class="call-qp-btn"
+              :class="{ 'is-codec-active': callStore.codecStrategy === 'weak_net' }"
+              @click="callStore.setCodecStrategy('weak_net')"
+            >
+              弱网超清 (AV1/VP9)
+            </button>
+            <button
+              type="button"
+              class="call-qp-btn"
+              :class="{ 'is-codec-active': callStore.codecStrategy === 'power_save' }"
+              @click="callStore.setCodecStrategy('power_save')"
+            >
+              硬编省电 (H.265/H.264)
+            </button>
+          </div>
         </div>
       </div>
 
@@ -899,6 +950,49 @@ watch(
 .call-qp-btn.is-active {
   background: #007aff;
   color: #ffffff;
+}
+
+.call-qp-btn.is-codec-active {
+  background: rgba(16, 185, 129, 0.88);
+  color: #ffffff;
+}
+
+.call-qp-badges {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px;
+  margin-bottom: 10px;
+}
+
+.call-qp-badge {
+  padding: 2px 8px;
+  border-radius: 999px;
+  background: rgba(16, 185, 129, 0.16);
+  border: 1px solid rgba(52, 211, 153, 0.34);
+  color: #a7f3d0;
+  font-size: 10.5px;
+}
+
+.call-qp-codec-box {
+  margin-top: 10px;
+  padding-top: 9px;
+  border-top: 1px solid rgba(255, 255, 255, 0.1);
+}
+
+.call-qp-codec-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: 10.5px;
+  color: rgba(255, 255, 255, 0.56);
+  margin-bottom: 6px;
+}
+
+.call-qp-codec-row {
+  display: grid;
+  grid-template-columns: repeat(2, 1fr);
+  gap: 6px;
 }
 
 .call-local-pip {
