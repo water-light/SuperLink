@@ -706,6 +706,10 @@ public class NativeWebRTCPlugin extends Plugin {
         final boolean showRemote = call.getBoolean("showRemote", false);
         final boolean showLocal = call.getBoolean("showLocal", false);
         final int topInsetPx = call.getInt("topInsetPx", 0);
+        final int pipTopDp = call.getInt("pipTop", 0);
+        final int pipRightDp = call.getInt("pipRight", 0);
+        final int pipWidthDp = call.getInt("pipWidth", 0);
+        final int pipHeightDp = call.getInt("pipHeight", 0);
 
         mainHandler.post(() -> {
             videoLayoutVisible = visible;
@@ -720,10 +724,18 @@ public class NativeWebRTCPlugin extends Plugin {
                 remoteVideoView.setVisibility(visible && showRemote ? View.VISIBLE : View.INVISIBLE);
             }
             if (localPipCard != null) {
-                int topPx = (topInsetPx > 0 ? topInsetPx : getStatusBarHeightPx()) + dpToPx(74);
+                int topPx = pipTopDp > 0
+                    ? dpToPx(pipTopDp)
+                    : (topInsetPx > 0 ? topInsetPx : getStatusBarHeightPx()) + dpToPx(72);
+                int rightPx = pipRightDp > 0 ? dpToPx(pipRightDp) : dpToPx(16);
+                int widthPx = pipWidthDp >= 60 ? dpToPx(pipWidthDp) : dpToPx(104);
+                int heightPx = pipHeightDp >= 80 ? dpToPx(pipHeightDp) : dpToPx(148);
                 FrameLayout.LayoutParams lp = (FrameLayout.LayoutParams) localPipCard.getLayoutParams();
-                if (lp != null && lp.topMargin != topPx) {
+                if (lp != null && (lp.topMargin != topPx || lp.rightMargin != rightPx || lp.width != widthPx || lp.height != heightPx)) {
                     lp.topMargin = topPx;
+                    lp.rightMargin = rightPx;
+                    lp.width = widthPx;
+                    lp.height = heightPx;
                     localPipCard.setLayoutParams(lp);
                 }
                 localPipCard.setVisibility(visible && showLocal && !videoMuted && localVideoTrack != null ? View.VISIBLE : View.GONE);
@@ -1330,3 +1342,4 @@ public class NativeWebRTCPlugin extends Plugin {
         public void onSetFailure(String s) {}
     }
 }
+

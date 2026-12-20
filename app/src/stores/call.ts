@@ -1308,6 +1308,10 @@ export const useCallStore = defineStore('call', () => {
     mediaType.value = chosenType
     speakerOn.value = true
     await stopCallTone()
+    if (Capacitor.getPlatform() === 'ios') {
+      // Allow WebKit's out-of-process audio unit to release AVAudioSession cleanly
+      await new Promise<void>((resolve) => setTimeout(resolve, 120))
+    }
     if (ringTimeout) {
       clearTimeout(ringTimeout)
       ringTimeout = null

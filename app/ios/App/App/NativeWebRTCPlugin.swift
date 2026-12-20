@@ -39,6 +39,7 @@ public final class NativeWebRTCPlugin: CAPPlugin, CAPBridgedPlugin {
 
     private var peerConnection: RTCPeerConnection?
     private var localAudioTrack: RTCAudioTrack?
+    private var remoteAudioTrack: RTCAudioTrack?
     private var localVideoSource: RTCVideoSource?
     private var localVideoTrack: RTCVideoTrack?
     private var remoteVideoTrack: RTCVideoTrack?
@@ -50,6 +51,9 @@ public final class NativeWebRTCPlugin: CAPPlugin, CAPBridgedPlugin {
     private var localPipContainer: UIView?
     private var localVideoView: RTCMTLVideoView?
     private var localPipTopConstraint: NSLayoutConstraint?
+    private var localPipTrailingConstraint: NSLayoutConstraint?
+    private var localPipWidthConstraint: NSLayoutConstraint?
+    private var localPipHeightConstraint: NSLayoutConstraint?
 
     private var activeCallId: String = ""
     private var isVideoCall: Bool = false
@@ -57,9 +61,23 @@ public final class NativeWebRTCPlugin: CAPPlugin, CAPBridgedPlugin {
     private var audioMuted: Bool = false
     private var videoMuted: Bool = false
     private var speakerOn: Bool = true
+    private var audioSessionActivated: Bool = false
     private var tracksAttached: Bool = false
     private var videoLayoutVisible: Bool = false
     private var lastReportedRemoteSize: CGSize = .zero
+
+    private func updateWebRTCDefaultAudioConfig(speaker: Bool) {
+        let session = RTCAudioSession.sharedInstance()
+        session.ignoresPreferredAttributeConfigurationErrors = true
+        var options: AVAudioSession.CategoryOptions = [.allowBluetooth]
+        if speaker {
+            options.insert(.defaultToSpeaker)
+        }
+        let rtcConfig = RTCAudioSessionConfiguration.webRTC()
+        rtcConfig.category = AVAudioSession.Category.playAndRecord.rawValue
+        rtcConfig.mode = AVAudioSession.Mode.voiceChat.rawValue
+        rtcConfig.categoryOptions = options
+    }
 
     private func ensureFactory() -> RTCPeerConnectionFactory {
         Self.factoryLock.lock()
@@ -68,6 +86,9 @@ public final class NativeWebRTCPlugin: CAPPlugin, CAPBridgedPlugin {
             _ = RTCInitializeSSL()
             Self.sslInitialized = true
         }
+        // Always ensure gWebRTCConfiguration is PlayAndRecord + VoiceChat instead of
+        // webrtc-sdk M137's default snapshot of SoloAmbient/Default.
+        updateWebRTCDefaultAudioConfig(speaker: true)
         if let existing = Self.sharedFactory {
             return existing
         }
@@ -400,7 +421,7 @@ public final class NativeWebRTCPlugin: CAPPlugin, CAPBridgedPlugin {
         rtcQueue.async { [weak self] in
             guard let self = self else { return }
             self.speakerOn = speaker
-            self.configureAudioSessionInternal(active: true, speaker: speaker)
+            self.applySpeakerRouteOnlyInternal(speaker: speaker)
             call.resolve(["ok": true, "speaker": speaker])
         }
     }
@@ -436,6 +457,10 @@ public final class NativeWebRTCPlugin: CAPPlugin, CAPBridgedPlugin {
         let showRemote = call.getBool("showRemote") ?? false
         let showLocal = call.getBool("showLocal") ?? false
         let topInsetPx = call.getDouble("topInsetPx") ?? 0
+        let pipTop = call.getDouble("pipTop") ?? 0
+        let pipRight = call.getDouble("pipRight") ?? 0
+        let pipWidth = call.getDouble("pipWidth") ?? 0
+        let pipHeight = call.getDouble("pipHeight") ?? 0
 
         DispatchQueue.main.async { [weak self] in
             guard let self = self else { return }
@@ -446,15 +471,33 @@ public final class NativeWebRTCPlugin: CAPPlugin, CAPBridgedPlugin {
             self.updateWebViewTransparencyOnMain(transparent: visible)
             self.videoUnderlay?.isHidden = !visible
             if let underlay = self.videoUnderlay {
+                underlay.layoutIfNeeded()
+                CATransaction.begin()
+                CATransaction.setDisableActions(true)
                 self.underlayGradient?.frame = underlay.bounds
+                CATransaction.commit()
             }
             self.remoteVideoView?.isHidden = !(visible && showRemote)
             if let topC = self.localPipTopConstraint {
-                let safeTop = self.bridge?.webView?.window?.safeAreaInsets.top ?? 44
-                let baseTop = topInsetPx > 0 ? CGFloat(topInsetPx) : safeTop
-                topC.constant = baseTop + 74
+                if pipTop > 0 {
+                    topC.constant = CGFloat(pipTop)
+                } else {
+                    let safeTop = self.bridge?.webView?.window?.safeAreaInsets.top ?? 44
+                    let baseTop = topInsetPx > 0 ? CGFloat(topInsetPx) : safeTop
+                    topC.constant = baseTop + 72
+                }
+            }
+            if let trailC = self.localPipTrailingConstraint, pipRight > 0 {
+                trailC.constant = -CGFloat(pipRight)
+            }
+            if let wC = self.localPipWidthConstraint, pipWidth >= 60 {
+                wC.constant = CGFloat(pipWidth)
+            }
+            if let hC = self.localPipHeightConstraint, pipHeight >= 80 {
+                hC.constant = CGFloat(pipHeight)
             }
             self.localPipContainer?.isHidden = !(visible && showLocal && !self.videoMuted && self.localVideoTrack != nil)
+            self.videoUnderlay?.layoutIfNeeded()
             call.resolve(["ok": true])
         }
     }
@@ -560,9 +603,25 @@ public final class NativeWebRTCPlugin: CAPPlugin, CAPBridgedPlugin {
             peerConnection = nil
         }
         localAudioTrack = nil
+        remoteAudioTrack = nil
         localVideoSource = nil
 
         configureAudioSessionInternal(active: false, speaker: false)
+    }
+
+    private func applyAudioCategoryAndPortLocked(_ session: RTCAudioSession, speaker: Bool) {
+        var options: AVAudioSession.CategoryOptions = [.allowBluetooth]
+        if speaker {
+            options.insert(.defaultToSpeaker)
+        }
+        do {
+            try session.setCategory(.playAndRecord, mode: .voiceChat, options: options)
+        } catch {
+            // Fallback without Bluetooth HFP option if rejected by current route
+            let fallbackOpts: AVAudioSession.CategoryOptions = speaker ? [.defaultToSpeaker] : []
+            try? session.setCategory(.playAndRecord, with: fallbackOpts)
+            try? session.setMode(.voiceChat)
+        }
     }
 
     private func configureAudioSessionInternal(active: Bool, speaker: Bool) {
@@ -570,24 +629,51 @@ public final class NativeWebRTCPlugin: CAPPlugin, CAPBridgedPlugin {
             UIApplication.shared.isIdleTimerDisabled = active
         }
         let session = RTCAudioSession.sharedInstance()
+        session.ignoresPreferredAttributeConfigurationErrors = true
+        if active {
+            updateWebRTCDefaultAudioConfig(speaker: speaker)
+        }
+
         session.lockForConfiguration()
         defer { session.unlockForConfiguration() }
 
-        do {
-            if active {
-                var options: AVAudioSession.CategoryOptions = [.allowBluetooth, .allowBluetoothA2DP]
-                if speaker {
-                    options.insert(.defaultToSpeaker)
+        if active {
+            applyAudioCategoryAndPortLocked(session, speaker: speaker)
+            if !audioSessionActivated {
+                if (try? session.setActive(true)) != nil {
+                    audioSessionActivated = true
                 }
-                try session.setCategory(.playAndRecord, mode: .voiceChat, options: options)
-                try session.setActive(true)
-                try session.overrideOutputAudioPort(speaker ? .speaker : .none)
-            } else {
-                try? session.overrideOutputAudioPort(.none)
-                try? session.setActive(false)
             }
-        } catch {
-            // Best-effort iOS audio route configuration
+            try? session.overrideOutputAudioPort(speaker ? .speaker : .none)
+        } else {
+            try? session.overrideOutputAudioPort(.none)
+            if audioSessionActivated {
+                try? session.setActive(false)
+                audioSessionActivated = false
+            }
+        }
+    }
+
+    private func applySpeakerRouteOnlyInternal(speaker: Bool) {
+        guard !activeCallId.isEmpty else { return }
+        updateWebRTCDefaultAudioConfig(speaker: speaker)
+        let session = RTCAudioSession.sharedInstance()
+        session.lockForConfiguration()
+        defer { session.unlockForConfiguration() }
+        applyAudioCategoryAndPortLocked(session, speaker: speaker)
+        try? session.overrideOutputAudioPort(speaker ? .speaker : .none)
+    }
+
+    private func scheduleSpeakerRouteReassert() {
+        let cid = activeCallId
+        guard !cid.isEmpty else { return }
+        rtcQueue.async { [weak self] in
+            guard let self = self, self.activeCallId == cid else { return }
+            self.applySpeakerRouteOnlyInternal(speaker: self.speakerOn)
+        }
+        rtcQueue.asyncAfter(deadline: .now() + 0.4) { [weak self] in
+            guard let self = self, self.activeCallId == cid else { return }
+            self.applySpeakerRouteOnlyInternal(speaker: self.speakerOn)
         }
     }
 
@@ -596,7 +682,9 @@ public final class NativeWebRTCPlugin: CAPPlugin, CAPBridgedPlugin {
         guard let webView = bridge?.webView, let hostView = webView.superview else { return }
 
         let container = UIView(frame: hostView.bounds)
-        container.autoresizingMask = [.flexibleWidth, .flexibleHeight]
+        container.translatesAutoresizingMaskIntoConstraints = false
+        container.clipsToBounds = true
+        container.isUserInteractionEnabled = false
         container.backgroundColor = UIColor(red: 15.0 / 255.0, green: 23.0 / 255.0, blue: 42.0 / 255.0, alpha: 1.0)
         container.isHidden = true
 
@@ -606,12 +694,13 @@ public final class NativeWebRTCPlugin: CAPPlugin, CAPBridgedPlugin {
             UIColor(red: 15.0 / 255.0, green: 23.0 / 255.0, blue: 42.0 / 255.0, alpha: 1.0).cgColor,
             UIColor(red: 5.0 / 255.0, green: 7.0 / 255.0, blue: 13.0 / 255.0, alpha: 1.0).cgColor
         ]
-        grad.frame = container.bounds
+        grad.frame = hostView.bounds
         container.layer.insertSublayer(grad, at: 0)
         underlayGradient = grad
 
-        let rView = RTCMTLVideoView(frame: container.bounds)
+        let rView = RTCMTLVideoView(frame: hostView.bounds)
         rView.translatesAutoresizingMaskIntoConstraints = false
+        rView.clipsToBounds = true
         rView.videoContentMode = .scaleAspectFill
         rView.delegate = self
         rView.isHidden = true
@@ -625,26 +714,35 @@ public final class NativeWebRTCPlugin: CAPPlugin, CAPBridgedPlugin {
 
         let pipBox = UIView()
         pipBox.translatesAutoresizingMaskIntoConstraints = false
+        pipBox.clipsToBounds = true
+        pipBox.isUserInteractionEnabled = false
         pipBox.backgroundColor = .black
         pipBox.layer.cornerRadius = 16
         pipBox.layer.masksToBounds = true
         pipBox.layer.borderWidth = 1
-        pipBox.layer.borderColor = UIColor.white.withAlphaComponent(0.25).cgColor
+        pipBox.layer.borderColor = UIColor.white.withAlphaComponent(0.28).cgColor
         pipBox.isHidden = true
         container.addSubview(pipBox)
 
-        let safeTop = hostView.safeAreaInsets.top > 0 ? hostView.safeAreaInsets.top : 44
-        let topConstraint = pipBox.topAnchor.constraint(equalTo: container.topAnchor, constant: safeTop + 74)
+        let safeTop = webView.window?.safeAreaInsets.top ?? (hostView.safeAreaInsets.top > 0 ? hostView.safeAreaInsets.top : 44)
+        let topConstraint = pipBox.topAnchor.constraint(equalTo: container.topAnchor, constant: safeTop + 72)
+        let trailingConstraint = pipBox.trailingAnchor.constraint(equalTo: container.trailingAnchor, constant: -16)
+        let widthConstraint = pipBox.widthAnchor.constraint(equalToConstant: 104)
+        let heightConstraint = pipBox.heightAnchor.constraint(equalToConstant: 148)
         NSLayoutConstraint.activate([
             topConstraint,
-            pipBox.trailingAnchor.constraint(equalTo: container.trailingAnchor, constant: -16),
-            pipBox.widthAnchor.constraint(equalToConstant: 108),
-            pipBox.heightAnchor.constraint(equalToConstant: 154)
+            trailingConstraint,
+            widthConstraint,
+            heightConstraint
         ])
         localPipTopConstraint = topConstraint
+        localPipTrailingConstraint = trailingConstraint
+        localPipWidthConstraint = widthConstraint
+        localPipHeightConstraint = heightConstraint
 
         let lView = RTCMTLVideoView(frame: .zero)
         lView.translatesAutoresizingMaskIntoConstraints = false
+        lView.clipsToBounds = true
         lView.videoContentMode = .scaleAspectFill
         lView.transform = CGAffineTransform(scaleX: -1, y: 1)
         pipBox.addSubview(lView)
@@ -656,6 +754,14 @@ public final class NativeWebRTCPlugin: CAPPlugin, CAPBridgedPlugin {
         ])
 
         hostView.insertSubview(container, belowSubview: webView)
+        NSLayoutConstraint.activate([
+            container.topAnchor.constraint(equalTo: hostView.topAnchor),
+            container.bottomAnchor.constraint(equalTo: hostView.bottomAnchor),
+            container.leadingAnchor.constraint(equalTo: hostView.leadingAnchor),
+            container.trailingAnchor.constraint(equalTo: hostView.trailingAnchor)
+        ])
+        hostView.layoutIfNeeded()
+        grad.frame = container.bounds
 
         videoUnderlay = container
         remoteVideoView = rView
@@ -853,6 +959,9 @@ extension NativeWebRTCPlugin: RTCPeerConnectionDelegate, RTCVideoViewDelegate {
     public func peerConnection(_ peerConnection: RTCPeerConnection, didChange newState: RTCIceConnectionState) {
         let cid = activeCallId
         guard !cid.isEmpty else { return }
+        if newState == .connected || newState == .completed {
+            scheduleSpeakerRouteReassert()
+        }
         notifyListeners("connectionState", data: [
             "callId": cid,
             "iceState": iceStateName(newState),
@@ -864,10 +973,7 @@ extension NativeWebRTCPlugin: RTCPeerConnectionDelegate, RTCVideoViewDelegate {
         let cid = activeCallId
         guard !cid.isEmpty else { return }
         if newState == .connected {
-            rtcQueue.async { [weak self] in
-                guard let self = self, !self.activeCallId.isEmpty else { return }
-                self.configureAudioSessionInternal(active: true, speaker: self.speakerOn)
-            }
+            scheduleSpeakerRouteReassert()
         }
         notifyListeners("connectionState", data: [
             "callId": cid,
@@ -893,22 +999,34 @@ extension NativeWebRTCPlugin: RTCPeerConnectionDelegate, RTCVideoViewDelegate {
 
     public func peerConnection(_ peerConnection: RTCPeerConnection, didOpen dataChannel: RTCDataChannel) {}
 
-    public func peerConnection(_ peerConnection: RTCPeerConnection, didStartReceivingOn transceiver: RTCRtpTransceiver) {
-        let track = transceiver.receiver.track
+    private func handleRemoteTrack(_ track: RTCMediaStreamTrack?) {
         if let audio = track as? RTCAudioTrack {
             audio.isEnabled = true
             audio.source.volume = 1.0
+            remoteAudioTrack = audio
+            scheduleSpeakerRouteReassert()
         } else if let video = track as? RTCVideoTrack {
             video.isEnabled = true
+            let alreadyBound = (remoteVideoTrack?.trackId == video.trackId)
             remoteVideoTrack = video
-            DispatchQueue.main.async { [weak self] in
-                guard let self = self else { return }
-                self.ensureVideoUnderlayOnMain()
-                if let rView = self.remoteVideoView {
-                    video.add(rView)
+            if !alreadyBound {
+                DispatchQueue.main.async { [weak self] in
+                    guard let self = self else { return }
+                    self.ensureVideoUnderlayOnMain()
+                    if let rView = self.remoteVideoView {
+                        video.add(rView)
+                    }
                 }
             }
         }
+    }
+
+    public func peerConnection(_ peerConnection: RTCPeerConnection, didStartReceivingOn transceiver: RTCRtpTransceiver) {
+        handleRemoteTrack(transceiver.receiver.track)
+    }
+
+    public func peerConnection(_ peerConnection: RTCPeerConnection, didAdd rtpReceiver: RTCRtpReceiver, streams mediaStreams: [RTCMediaStream]) {
+        handleRemoteTrack(rtpReceiver.track)
     }
 
     public func videoView(_ videoView: RTCVideoRenderer, didChangeVideoSize size: CGSize) {

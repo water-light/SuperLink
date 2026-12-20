@@ -58,6 +58,10 @@ export interface NativeVideoLayoutOptions {
   showRemote: boolean
   showLocal: boolean
   topInsetPx?: number
+  pipTop?: number
+  pipRight?: number
+  pipWidth?: number
+  pipHeight?: number
 }
 
 export interface NativeQualityProfileOptions {
@@ -121,3 +125,4 @@ export interface NativeWebRTCPlugin {
 }
 
 export const NativeWebRTC = registerPlugin<NativeWebRTCPlugin>('NativeWebRTC')
+

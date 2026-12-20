@@ -247,15 +247,14 @@ button:focus {
 
 /* 原生 libwebrtc 视频底层穿透模式（仅全屏视频通话时生效） */
 html.sl-native-video-active,
-html.sl-native-video-active body,
-html.sl-native-video-active #app,
-html.sl-native-video-active .k-app {
+html.sl-native-video-active body {
   background: transparent !important;
   background-color: transparent !important;
 }
 
-html.sl-native-video-active .sl-page,
-html.sl-native-video-active .k-page {
+/* CallOverlay 已 Teleport 到 body，底层 #app（含页面、底部玻璃 TabBar、渐隐蒙层与弹窗）整体隐藏，彻底杜绝视频背景透出 */
+html.sl-native-video-active #app {
   opacity: 0 !important;
+  visibility: hidden !important;
   pointer-events: none !important;
 }
