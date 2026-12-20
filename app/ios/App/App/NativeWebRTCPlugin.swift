@@ -65,7 +65,7 @@ public final class NativeWebRTCPlugin: CAPPlugin, CAPBridgedPlugin {
         Self.factoryLock.lock()
         defer { Self.factoryLock.unlock() }
         if !Self.sslInitialized {
-            RTCInitializeSSL()
+            _ = RTCInitializeSSL()
             Self.sslInitialized = true
         }
         if let existing = Self.sharedFactory {
@@ -232,20 +232,21 @@ public final class NativeWebRTCPlugin: CAPPlugin, CAPBridgedPlugin {
         let streamIds = ["ARDAMS"]
 
         if let audio = localAudioTrack {
-            pc.add(audio, streamIds: streamIds)
+            _ = pc.add(audio, streamIds: streamIds)
         }
         if let video = localVideoTrack {
-            pc.add(video, streamIds: streamIds)
+            _ = pc.add(video, streamIds: streamIds)
         } else if isOfferer && isVideoCall {
             let initObj = RTCRtpTransceiverInit()
             initObj.direction = .recvOnly
-            pc.addTransceiver(of: .video, init: initObj)
+            _ = pc.addTransceiver(of: .video, init: initObj)
         }
 
         if !isOfferer {
             for t in pc.transceivers {
                 if t.sender.track != nil && t.direction == .inactive {
-                    try? t.setDirection(.sendRecv)
+                    var dirErr: NSError?
+                    t.setDirection(.sendRecv, error: &dirErr)
                 }
             }
         }
@@ -482,9 +483,11 @@ public final class NativeWebRTCPlugin: CAPPlugin, CAPBridgedPlugin {
                     enc.maxFramerate = NSNumber(value: maxFramerate)
                     enc.scaleResolutionDownBy = NSNumber(value: scaleDownBy)
                     if !scalabilityMode.isEmpty {
+                        enc.scalabilityMode = scalabilityMode
                         enc.numTemporalLayers = NSNumber(value: 3)
                         appliedSvc = scalabilityMode
                     } else {
+                        enc.scalabilityMode = nil
                         enc.numTemporalLayers = nil
                     }
                 }
@@ -576,8 +579,7 @@ public final class NativeWebRTCPlugin: CAPPlugin, CAPBridgedPlugin {
                 if speaker {
                     options.insert(.defaultToSpeaker)
                 }
-                try session.setCategory(AVAudioSession.Category.playAndRecord.rawValue, with: options)
-                try session.setMode(AVAudioSession.Mode.voiceChat.rawValue)
+                try session.setCategory(.playAndRecord, mode: .voiceChat, options: options)
                 try session.setActive(true)
                 try session.overrideOutputAudioPort(speaker ? .speaker : .none)
             } else {
@@ -861,6 +863,12 @@ extension NativeWebRTCPlugin: RTCPeerConnectionDelegate, RTCVideoViewDelegate {
     public func peerConnection(_ peerConnection: RTCPeerConnection, didChange newState: RTCPeerConnectionState) {
         let cid = activeCallId
         guard !cid.isEmpty else { return }
+        if newState == .connected {
+            rtcQueue.async { [weak self] in
+                guard let self = self, !self.activeCallId.isEmpty else { return }
+                self.configureAudioSessionInternal(active: true, speaker: self.speakerOn)
+            }
+        }
         notifyListeners("connectionState", data: [
             "callId": cid,
             "iceState": iceStateName(peerConnection.iceConnectionState),
