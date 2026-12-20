@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, nextTick, ref, watch } from 'vue'
+import { computed, nextTick, onUnmounted, ref, watch } from 'vue'
 import {
   Mic,
   MicOff,
@@ -14,6 +14,7 @@ import {
   Volume1,
   Wifi,
 } from 'lucide-vue-next'
+import { NativeWebRTC } from '@/plugins/nativeWebrtc'
 import { useBackInterceptor } from '@/composables/useBackInterceptor'
 import { useCallStore } from '@/stores/call'
 import type { QualityMode } from '@/utils/callAdaptive'
@@ -37,15 +38,30 @@ const isVisible = computed(() => callStore.phase !== 'idle')
 const isFullScreen = computed(() => isVisible.value && !callStore.minimized)
 const isVideoCall = computed(() => callStore.mediaType === 'video')
 const hasRemoteVideo = computed(() => {
-  if (!isVideoCall.value || callStore.remoteVideoMuted || !callStore.remoteStream) return false
+  if (!isVideoCall.value || callStore.remoteVideoMuted) return false
+  if (callStore.usingNativeEngine) {
+    return callStore.nativeHasRemoteVideo
+  }
+  if (!callStore.remoteStream) return false
   const tracks = callStore.remoteStream.getVideoTracks()
   if (tracks.length === 0) return false
   return tracks.some((t) => t.readyState === 'live' && (!t.muted || remoteVideoHasFrame.value))
 })
 const hasLocalVideo = computed(() => {
-  if (!isVideoCall.value || callStore.videoMuted || !callStore.localStream) return false
+  if (!isVideoCall.value || callStore.videoMuted) return false
+  if (callStore.usingNativeEngine) {
+    return callStore.nativeHasLocalVideo
+  }
+  if (!callStore.localStream) return false
   return callStore.localStream.getVideoTracks().some((t) => t.readyState === 'live')
 })
+const showNativeVideoUnderlay = computed(
+  () =>
+    callStore.usingNativeEngine &&
+    isFullScreen.value &&
+    callStore.phase !== 'ended' &&
+    (hasRemoteVideo.value || hasLocalVideo.value),
+)
 
 // Android hardware back minimizes active call instead of exiting app
 useBackInterceptor(isFullScreen, () => {
@@ -73,6 +89,7 @@ function handleLocalVideoMeta() {
 }
 
 async function bindStreams() {
+  if (callStore.usingNativeEngine) return
   await nextTick()
   const remote = callStore.remoteStream
   const local = callStore.localStream
@@ -171,6 +188,41 @@ const supportedCodecsHint = computed(() => {
 })
 
 watch(
+  () => [
+    showNativeVideoUnderlay.value,
+    hasRemoteVideo.value,
+    hasLocalVideo.value,
+    callStore.usingNativeEngine,
+  ],
+  ([visible, showRemote, showLocal, nativeOn]) => {
+    if (typeof document !== 'undefined') {
+      document.documentElement.classList.toggle('sl-native-video-active', Boolean(visible))
+    }
+    if (nativeOn) {
+      void NativeWebRTC.setVideoLayout({
+        visible: Boolean(visible),
+        showRemote: Boolean(showRemote),
+        showLocal: Boolean(showLocal),
+      }).catch(() => {})
+    }
+  },
+  { immediate: true },
+)
+
+onUnmounted(() => {
+  if (typeof document !== 'undefined') {
+    document.documentElement.classList.remove('sl-native-video-active')
+  }
+  if (callStore.usingNativeEngine) {
+    void NativeWebRTC.setVideoLayout({
+      visible: false,
+      showRemote: false,
+      showLocal: false,
+    }).catch(() => {})
+  }
+})
+
+watch(
   () => callStore.phase,
   (p) => {
     if (p === 'idle' || p === 'ended') {
@@ -182,8 +234,9 @@ watch(
 </script>
 
 <template>
-  <!-- 单一常驻非静音媒体播放器（音频+视频共用同一 Sink，避免 Chromium 83 / WKWebView 双元素冲突与后台静音） -->
+  <!-- WebView 回退模式单一常驻媒体播放器（原生 libwebrtc 模式下完全由底层 GPU/AudioDevice 接管） -->
   <video
+    v-if="!callStore.usingNativeEngine"
     ref="remoteVideoRef"
     autoplay
     playsinline
@@ -220,7 +273,7 @@ watch(
     v-if="isFullScreen"
     class="fixed top-0 right-0 bottom-0 left-0 w-full h-full z-[96] flex flex-col overflow-hidden text-white select-none"
     :style="
-      hasRemoteVideo
+      hasRemoteVideo || showNativeVideoUnderlay
         ? 'background: transparent'
         : 'background: radial-gradient(circle at 50% 24%, #1e293b 0%, #0f172a 52%, #05070d 100%)'
     "
@@ -285,6 +338,12 @@ watch(
         <div class="flex items-center font-semibold text-white/95">
           <Wifi class="w-3.5 h-3.5 mr-1.5 text-emerald-400" />
           <span>弱网编码与音画质</span>
+          <span
+            v-if="callStore.usingNativeEngine"
+            class="ml-1.5 px-1.5 py-0.5 rounded-md bg-sky-500/20 border border-sky-400/35 text-[9.5px] font-mono text-sky-200"
+          >
+            原生 M137
+          </span>
         </div>
         <span class="text-[11px] font-mono text-emerald-300">{{ codecSummary }}</span>
       </div>
@@ -404,14 +463,16 @@ watch(
       </div>
     </div>
 
-    <!-- 本地小窗画面（视频通话且摄像头开启时） -->
+    <!-- 本地小窗画面（原生模式下为透明点击热区，画面由底层 GPU TextureView / Metal 渲染） -->
     <div
       v-if="hasLocalVideo"
-      class="fixed right-4 z-20 w-[108px] h-[154px] rounded-2xl overflow-hidden bg-black/70 border border-white/25 shadow-2xl"
+      class="fixed right-4 z-20 w-[108px] h-[154px] rounded-2xl overflow-hidden border border-white/25"
+      :class="callStore.usingNativeEngine ? 'bg-transparent' : 'bg-black/70 shadow-2xl'"
       style="top: calc(74px + env(safe-area-inset-top, 0px))"
-      @click="callStore.switchCamera()"
+      @click.stop="callStore.switchCamera()"
     >
       <video
+        v-if="!callStore.usingNativeEngine"
         ref="localVideoRef"
         autoplay
         playsinline

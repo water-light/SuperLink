@@ -2,6 +2,7 @@ import { computed, ref, shallowRef } from 'vue'
 import { Capacitor } from '@capacitor/core'
 import { defineStore } from 'pinia'
 import { Sharelib, type QUICChatReceivedEvent } from '@/plugins/sharelib'
+import { NativeWebRTC } from '@/plugins/nativeWebrtc'
 import type { PeerDevice } from '@/types/superlink'
 import { formatHostPort, useDeviceStore } from '@/stores/device'
 import { useChatStore } from '@/stores/chat'
@@ -18,7 +19,9 @@ import {
   detectDeviceCodecCapabilities,
   enhanceSdpForWeakNetwork,
   inspectNegotiatedProtection,
+  isHighEfficiencyVideoCodec,
   normalizeCodecShortName,
+  supportsSvcForCodec,
   type CodecStrategy,
   type DeviceCodecCapabilities,
 } from '@/utils/callCodecs'
@@ -199,6 +202,10 @@ export const useCallStore = defineStore('call', () => {
 
   const localStream = shallowRef<MediaStream | null>(null)
   const remoteStream = shallowRef<MediaStream | null>(null)
+  const usingNativeEngine = ref<boolean>(false)
+  const nativeEngineLabel = ref<string>('')
+  const nativeHasLocalVideo = ref<boolean>(false)
+  const nativeHasRemoteVideo = ref<boolean>(false)
   const stats = ref<CallNetworkStats>(emptyCallStats())
   const qualityMode = ref<QualityMode>('auto')
   const codecStrategy = ref<CodecStrategy>(loadCodecStrategy())
@@ -207,6 +214,10 @@ export const useCallStore = defineStore('call', () => {
 
   const adaptiveCtrl = new AdaptiveQualityController()
   let pc: RTCPeerConnection | null = null
+  let nativeListenersBound = false
+  let nativeProbePromise: Promise<boolean> | null = null
+  let nativeRemoteDescSet = false
+  let activeNegotiatedSdp = ''
   let pendingIce: RTCIceCandidateInit[] = []
   let ringTimeout: ReturnType<typeof setTimeout> | null = null
   let connectTimeout: ReturnType<typeof setTimeout> | null = null
@@ -225,6 +236,91 @@ export const useCallStore = defineStore('call', () => {
 
   const isInCall = computed(() => phase.value !== 'idle' && phase.value !== 'ended')
   const formattedDuration = computed(() => formatDuration(durationSeconds.value))
+
+  async function ensureNativeEngineReady(): Promise<boolean> {
+    if (!Capacitor.isNativePlatform()) {
+      usingNativeEngine.value = false
+      return false
+    }
+    if (nativeProbePromise) {
+      return nativeProbePromise
+    }
+    nativeProbePromise = (async () => {
+      try {
+        const res = await NativeWebRTC.isAvailable()
+        if (res?.available) {
+          usingNativeEngine.value = true
+          nativeEngineLabel.value = res.engine || 'libwebrtc-m137'
+          const vCodecs = Array.isArray(res.videoCodecs) && res.videoCodecs.length > 0
+            ? res.videoCodecs
+            : ['AV1', 'VP9', 'H264', 'VP8']
+          deviceCodecs.value = {
+            videoCodecs: vCodecs,
+            supportsAv1: vCodecs.includes('AV1'),
+            supportsVp9: vCodecs.includes('VP9'),
+            supportsH265: vCodecs.includes('H265'),
+            supportsH264: vCodecs.includes('H264'),
+            supportsAudioRed: res.supportsAudioRed !== false,
+            supportsVideoFec: true,
+          }
+          if (!nativeListenersBound) {
+            nativeListenersBound = true
+            void NativeWebRTC.addListener('iceCandidate', (ev) => {
+              if (!ev || ev.callId !== callId.value || !activePeer.value) return
+              void sendSignal(activePeer.value, {
+                kind: 'ice',
+                callId: ev.callId,
+                candidate: {
+                  candidate: ev.candidate,
+                  sdpMid: ev.sdpMid,
+                  sdpMLineIndex: ev.sdpMLineIndex,
+                },
+              })
+            })
+            void NativeWebRTC.addListener('connectionState', (ev) => {
+              if (!ev || ev.callId !== callId.value) return
+              const ice = (ev.iceState || '').toLowerCase()
+              const st = (ev.connectionState || '').toLowerCase()
+              if (ice === 'connected' || ice === 'completed' || st === 'connected') {
+                startConnectedTimers()
+              } else if (ice === 'failed' || st === 'failed') {
+                finalizeCall(
+                  'P2P 媒体通道建立失败（需中继服务器）',
+                  `${mediaType.value === 'video' ? '📹 视频通话' : '📞 语音通话'} · 网络未打通`,
+                )
+                uiStore.showToast('当前双端 NAT 无法直连，后续可配置中继服务器穿透', 3500)
+              } else if (ice === 'disconnected' && hasConnected) {
+                statusText.value = '网络波动，正在重连…'
+              } else if (ice === 'closed' && hasConnected) {
+                finalizeCall(
+                  '通话已结束',
+                  `${mediaType.value === 'video' ? '📹 视频通话' : '📞 语音通话'} ${formatDuration(durationSeconds.value)}`,
+                )
+              }
+            })
+            void NativeWebRTC.addListener('remoteVideoState', (ev) => {
+              if (!ev || ev.callId !== callId.value) return
+              nativeHasRemoteVideo.value = Boolean(ev.hasVideo)
+              if (ev.width > 0 && ev.height > 0) {
+                stats.value = { ...stats.value, resolution: `${ev.width}×${ev.height}` }
+              }
+            })
+          }
+          return true
+        }
+      } catch {
+        // Fallback to WebView WebRTC
+      }
+      usingNativeEngine.value = false
+      return false
+    })()
+    return nativeProbePromise
+  }
+
+  // Probe native libwebrtc capability lazily on startup so deviceCodecs UI reflects M137 immediately
+  if (Capacitor.isNativePlatform()) {
+    void ensureNativeEngineReady()
+  }
 
   function saveRelayConfig(next: CustomRelayConfig) {
     relayConfig.value = { ...next }
@@ -367,6 +463,9 @@ export const useCallStore = defineStore('call', () => {
   }
 
   function stopMediaAndPeerConnection() {
+    if (usingNativeEngine.value) {
+      void NativeWebRTC.endSession().catch(() => {})
+    }
     if (pc) {
       try {
         pc.onicecandidate = null
@@ -390,6 +489,10 @@ export const useCallStore = defineStore('call', () => {
       localStream.value = null
     }
     remoteStream.value = null
+    nativeHasLocalVideo.value = false
+    nativeHasRemoteVideo.value = false
+    nativeRemoteDescSet = false
+    activeNegotiatedSdp = ''
     pendingIce = []
     lastBytesReceived = 0
     lastBytesSent = 0
@@ -455,6 +558,48 @@ export const useCallStore = defineStore('call', () => {
     )
   }
 
+  function applyActiveQualityProfile(tier: QualityTier, videoCodec: string) {
+    const prof = QUALITY_PROFILES[tier]
+    const wantSvc = codecStrategy.value === 'weak_net' && supportsSvcForCodec(videoCodec)
+    if (usingNativeEngine.value) {
+      const highEff = isHighEfficiencyVideoCodec(videoCodec)
+      let maxBitrateBps = prof.videoMaxBitrate
+      let scaleResolutionDownBy = prof.videoScaleDownBy
+      let maxFramerate = prof.videoMaxFramerate
+      if (highEff) {
+        if (tier === 'medium') {
+          scaleResolutionDownBy = 1.25
+          maxFramerate = 20
+          maxBitrateBps = 460_000
+        } else if (tier === 'low') {
+          scaleResolutionDownBy = 1.75
+          maxFramerate = 15
+          maxBitrateBps = 220_000
+        }
+      }
+      void NativeWebRTC.applyQualityProfile({
+        maxBitrateBps,
+        maxFramerate,
+        scaleResolutionDownBy,
+        scalabilityMode: wantSvc ? 'L1T3' : '',
+        degradationPreference: prof.degradationPreference,
+      })
+        .then((res) => {
+          if (res?.svcMode) appliedSvcMode = res.svcMode
+        })
+        .catch(() => {})
+      return
+    }
+    if (pc) {
+      void applySenderQualityProfile(pc, prof, {
+        videoCodec,
+        enableSvc: codecStrategy.value === 'weak_net',
+      }).then((res) => {
+        if (res.svcMode) appliedSvcMode = res.svcMode
+      })
+    }
+  }
+
   function setQualityMode(mode: QualityMode) {
     qualityMode.value = mode
     const targetTier: QualityTier = mode === 'auto' ? adaptiveCtrl.tier : mode
@@ -465,14 +610,7 @@ export const useCallStore = defineStore('call', () => {
       qualityTier: targetTier,
       qualityLabel: prof.shortLabel,
     }
-    if (pc) {
-      void applySenderQualityProfile(pc, prof, {
-        videoCodec: stats.value.videoCodec,
-        enableSvc: codecStrategy.value === 'weak_net',
-      }).then((res) => {
-        if (res.svcMode) appliedSvcMode = res.svcMode
-      })
-    }
+    applyActiveQualityProfile(targetTier, stats.value.videoCodec)
     uiStore.showToast(
       mode === 'auto' ? '已切换为智能自适应音画质' : `已切换为${prof.label}模式`,
       1800,
@@ -499,13 +637,17 @@ export const useCallStore = defineStore('call', () => {
         mediaType: mediaType.value,
       })
     }
-    // Re-assert speakerphone route after Chromium initializes its WebRTC output sink
-    void applyNativeAudioRoute(true, speakerOn.value)
-    setTimeout(() => {
-      if (hasConnected && phase.value === 'connected') {
-        void applyNativeAudioRoute(true, speakerOn.value)
-      }
-    }, 750)
+    if (usingNativeEngine.value) {
+      void NativeWebRTC.setSpeaker({ speaker: speakerOn.value }).catch(() => {})
+    } else {
+      // Re-assert speakerphone route after Chromium initializes its WebRTC output sink
+      void applyNativeAudioRoute(true, speakerOn.value)
+      setTimeout(() => {
+        if (hasConnected && phase.value === 'connected') {
+          void applyNativeAudioRoute(true, speakerOn.value)
+        }
+      }, 750)
+    }
 
     durationSeconds.value = 0
     if (durationTimer) clearInterval(durationTimer)
@@ -519,7 +661,121 @@ export const useCallStore = defineStore('call', () => {
     }, 1500)
   }
 
+  async function pollNativeStats() {
+    try {
+      const s = await NativeWebRTC.getStats()
+      if (!s || phase.value === 'idle' || phase.value === 'ended') return
+      const bytesRecv = Number(s.bytesReceived || 0)
+      const bytesSent = Number(s.bytesSent || 0)
+      const packetsRecv = Number(s.packetsReceived || 0)
+      const packetsLost = Number(s.packetsLost || 0)
+      const remoteLossRatio = Number(s.remoteLossRatio || 0)
+
+      let bitrateKbps = stats.value.bitrateKbps
+      let txBitrateKbps = stats.value.txBitrateKbps
+      let packetLossPct = stats.value.packetLossPct
+      const now = Date.now()
+      if (lastStatsTs > 0) {
+        const dtSec = (now - lastStatsTs) / 1000
+        if (dtSec > 0.2) {
+          if (bytesRecv >= lastBytesReceived) {
+            bitrateKbps = Math.round(((bytesRecv - lastBytesReceived) * 8) / dtSec / 1000)
+          }
+          if (bytesSent >= lastBytesSent) {
+            txBitrateKbps = Math.round(((bytesSent - lastBytesSent) * 8) / dtSec / 1000)
+          }
+        }
+        const dRecv = Math.max(0, packetsRecv - lastPacketsRecv)
+        const dLost = Math.max(0, packetsLost - lastPacketsLost)
+        const localLossPct = dRecv + dLost > 0 ? (dLost / (dRecv + dLost)) * 100 : 0
+        packetLossPct = Math.round(Math.max(localLossPct, remoteLossRatio * 100) * 10) / 10
+      }
+      lastBytesReceived = bytesRecv
+      lastBytesSent = bytesSent
+      lastPacketsRecv = packetsRecv
+      lastPacketsLost = packetsLost
+      lastStatsTs = now
+
+      const classified =
+        s.localCandidateType || s.remoteCandidateType
+          ? classifyCandidatePath(s.localCandidateType, s.remoteCandidateType, s.remoteAddress)
+          : { pathType: stats.value.pathType, pathLabel: stats.value.pathLabel }
+      const rttMs = typeof s.rttMs === 'number' ? s.rttMs : stats.value.rttMs
+      const maxJitterMs = typeof s.jitterMs === 'number' ? s.jitterMs : stats.value.jitterMs
+      const availOutKbps =
+        typeof s.availableOutgoingKbps === 'number' && s.availableOutgoingKbps > 0
+          ? s.availableOutgoingKbps
+          : null
+
+      const rawAudioCodec = s.audioCodec || stats.value.audioCodec || 'OPUS'
+      const rawVideoCodec = s.videoCodec || stats.value.videoCodec || ''
+      const prot = inspectNegotiatedProtection(activeNegotiatedSdp)
+
+      if (!initialProfileApplied) {
+        initialProfileApplied = true
+        const startTier: QualityTier =
+          qualityMode.value !== 'auto'
+            ? qualityMode.value
+            : classified.pathType === 'lan'
+              ? 'ultra'
+              : 'high'
+        adaptiveCtrl.reset(startTier)
+        lastAppliedVideoCodec = rawVideoCodec
+        applyActiveQualityProfile(startTier, rawVideoCodec)
+      } else {
+        const decision = adaptiveCtrl.step(
+          {
+            rttMs,
+            packetLossPct,
+            jitterMs: maxJitterMs,
+            availableOutgoingKbps: availOutKbps,
+            isLan: classified.pathType === 'lan',
+            hasVideo: mediaType.value === 'video',
+          },
+          qualityMode.value,
+        )
+        const codecNewlyDetected = Boolean(rawVideoCodec && rawVideoCodec !== lastAppliedVideoCodec)
+        if (decision.changed || codecNewlyDetected) {
+          lastAppliedVideoCodec = rawVideoCodec
+          applyActiveQualityProfile(decision.tier, rawVideoCodec)
+        }
+      }
+
+      const activeTier = adaptiveCtrl.tier
+      const displayAudioCodec = rawAudioCodec === 'RED' ? 'OPUS' : rawAudioCodec
+      const w = Number(s.frameWidth || 0)
+      const h = Number(s.frameHeight || 0)
+      stats.value = {
+        pathType: classified.pathType,
+        pathLabel: classified.pathLabel,
+        rttMs,
+        packetLossPct,
+        jitterMs: maxJitterMs,
+        resolution: w > 0 && h > 0 ? `${w}×${h}` : stats.value.resolution,
+        bitrateKbps,
+        txBitrateKbps,
+        localAudioLevel: Number(s.localAudioLevel || 0),
+        remoteAudioLevel: Number(s.remoteAudioLevel || 0),
+        audioCodec: displayAudioCodec,
+        videoCodec: rawVideoCodec || (mediaType.value === 'video' ? 'VP9' : ''),
+        videoSvcMode: s.videoSvcMode || appliedSvcMode,
+        audioRedEnabled: prot.audioRed || rawAudioCodec === 'RED',
+        audioFecEnabled: prot.audioFec,
+        audioDtxEnabled: prot.audioDtx,
+        videoFecEnabled: prot.videoFec || prot.videoRtx,
+        qualityTier: activeTier,
+        qualityLabel: QUALITY_PROFILES[activeTier].shortLabel,
+      }
+    } catch {
+      // ignore native stats error
+    }
+  }
+
   async function pollStats() {
+    if (usingNativeEngine.value) {
+      await pollNativeStats()
+      return
+    }
     if (!pc) return
     try {
       const report = await pc.getStats()
@@ -899,6 +1155,24 @@ export const useCallStore = defineStore('call', () => {
   }
 
   async function flushPendingIce() {
+    if (usingNativeEngine.value) {
+      if (!nativeRemoteDescSet) return
+      const list = pendingIce
+      pendingIce = []
+      for (const cand of list) {
+        if (!cand.candidate) continue
+        try {
+          await NativeWebRTC.addIceCandidate({
+            candidate: cand.candidate,
+            sdpMid: cand.sdpMid ?? '',
+            sdpMLineIndex: cand.sdpMLineIndex ?? 0,
+          })
+        } catch {
+          // ignore stale candidate
+        }
+      }
+      return
+    }
     if (!pc || !pc.remoteDescription) return
     const list = pendingIce
     pendingIce = []
@@ -909,6 +1183,19 @@ export const useCallStore = defineStore('call', () => {
         // ignore stale candidate
       }
     }
+  }
+
+  function armConnectTimeout(peer: PeerDevice, currentCallId: string) {
+    if (connectTimeout) clearTimeout(connectTimeout)
+    connectTimeout = setTimeout(() => {
+      if (callId.value === currentCallId && !hasConnected) {
+        void sendSignal(peer, { kind: 'hangup', callId: currentCallId, reason: 'ice_timeout' })
+        finalizeCall(
+          '媒体通道连接超时',
+          `${mediaType.value === 'video' ? '📹 视频通话' : '📞 语音通话'} · 连接超时`,
+        )
+      }
+    }, 24000)
   }
 
   async function startCall(peer: PeerDevice, type: CallMediaType) {
@@ -937,14 +1224,42 @@ export const useCallStore = defineStore('call', () => {
     speakerOn.value = true
     hasConnected = false
 
+    const useNative = await ensureNativeEngineReady()
+    if (callId.value !== newId) return
+
     try {
-      const stream = await acquireLocalMedia(type === 'video')
-      if (callId.value !== newId) {
-        stream.getTracks().forEach((t) => t.stop())
-        return
+      if (useNative) {
+        const perm = await Sharelib.ensureMediaPermissions({ video: type === 'video' })
+        if (!perm.audio) {
+          throw new Error('未获得麦克风权限，请在系统设置中允许 SuperLink 使用麦克风')
+        }
+        const wantCam = type === 'video' && perm.video
+        if (type === 'video' && !perm.video) {
+          uiStore.showToast('未获得相机权限，本端将仅发送语音并接收对方画面')
+        }
+        const res = await NativeWebRTC.startSession({
+          callId: newId,
+          video: wantCam,
+          speaker: speakerOn.value,
+          codecStrategy: codecStrategy.value,
+          iceServers: buildIceServers(),
+        })
+        if (callId.value !== newId) {
+          void NativeWebRTC.endSession().catch(() => {})
+          return
+        }
+        nativeHasLocalVideo.value = Boolean(res.hasVideo)
+        facingMode.value = res.facingMode || 'user'
+        videoMuted.value = type === 'video' && !res.hasVideo
+      } else {
+        const stream = await acquireLocalMedia(type === 'video')
+        if (callId.value !== newId) {
+          stream.getTracks().forEach((t) => t.stop())
+          return
+        }
+        localStream.value = stream
+        await applyNativeAudioRoute(true, speakerOn.value)
       }
-      localStream.value = stream
-      await applyNativeAudioRoute(true, speakerOn.value)
     } catch (err) {
       const msg = err instanceof Error ? err.message : '无法开启麦克风/摄像头'
       uiStore.showToast(msg, 3000)
@@ -1000,14 +1315,42 @@ export const useCallStore = defineStore('call', () => {
     phase.value = 'connecting'
     statusText.value = '正在建立加密媒体流…'
 
+    const useNative = await ensureNativeEngineReady()
+    if (callId.value !== curId) return
+
     try {
-      const stream = await acquireLocalMedia(chosenType === 'video')
-      if (callId.value !== curId) {
-        stream.getTracks().forEach((t) => t.stop())
-        return
+      if (useNative) {
+        const perm = await Sharelib.ensureMediaPermissions({ video: chosenType === 'video' })
+        if (!perm.audio) {
+          throw new Error('未获得麦克风权限，请在系统设置中允许 SuperLink 使用麦克风')
+        }
+        const wantCam = chosenType === 'video' && perm.video
+        if (chosenType === 'video' && !perm.video) {
+          uiStore.showToast('未获得相机权限，本端将仅发送语音并接收对方画面')
+        }
+        const res = await NativeWebRTC.startSession({
+          callId: curId,
+          video: wantCam,
+          speaker: speakerOn.value,
+          codecStrategy: codecStrategy.value,
+          iceServers: buildIceServers(),
+        })
+        if (callId.value !== curId) {
+          void NativeWebRTC.endSession().catch(() => {})
+          return
+        }
+        nativeHasLocalVideo.value = Boolean(res.hasVideo)
+        facingMode.value = res.facingMode || 'user'
+        videoMuted.value = chosenType === 'video' && !res.hasVideo
+      } else {
+        const stream = await acquireLocalMedia(chosenType === 'video')
+        if (callId.value !== curId) {
+          stream.getTracks().forEach((t) => t.stop())
+          return
+        }
+        localStream.value = stream
+        await applyNativeAudioRoute(true, speakerOn.value)
       }
-      localStream.value = stream
-      await applyNativeAudioRoute(true, speakerOn.value)
     } catch (err) {
       const msg = err instanceof Error ? err.message : '无法开启麦克风/摄像头'
       uiStore.showToast(msg, 3000)
@@ -1054,10 +1397,14 @@ export const useCallStore = defineStore('call', () => {
   }
 
   function toggleMute() {
-    if (!localStream.value) return
+    if (!usingNativeEngine.value && !localStream.value) return
     audioMuted.value = !audioMuted.value
-    for (const t of localStream.value.getAudioTracks()) {
-      t.enabled = !audioMuted.value
+    if (usingNativeEngine.value) {
+      void NativeWebRTC.setAudioMuted({ muted: audioMuted.value }).catch(() => {})
+    } else if (localStream.value) {
+      for (const t of localStream.value.getAudioTracks()) {
+        t.enabled = !audioMuted.value
+      }
     }
     if (activePeer.value && callId.value) {
       void sendSignal(activePeer.value, {
@@ -1071,15 +1418,24 @@ export const useCallStore = defineStore('call', () => {
   }
 
   function toggleCamera() {
-    if (!localStream.value) return
-    const tracks = localStream.value.getVideoTracks()
-    if (tracks.length === 0) {
-      uiStore.showToast('当前为纯语音通话模式')
-      return
-    }
-    videoMuted.value = !videoMuted.value
-    for (const t of tracks) {
-      t.enabled = !videoMuted.value
+    if (usingNativeEngine.value) {
+      if (!nativeHasLocalVideo.value) {
+        uiStore.showToast('当前为纯语音通话模式')
+        return
+      }
+      videoMuted.value = !videoMuted.value
+      void NativeWebRTC.setVideoMuted({ muted: videoMuted.value }).catch(() => {})
+    } else {
+      if (!localStream.value) return
+      const tracks = localStream.value.getVideoTracks()
+      if (tracks.length === 0) {
+        uiStore.showToast('当前为纯语音通话模式')
+        return
+      }
+      videoMuted.value = !videoMuted.value
+      for (const t of tracks) {
+        t.enabled = !videoMuted.value
+      }
     }
     if (activePeer.value && callId.value) {
       void sendSignal(activePeer.value, {
@@ -1094,10 +1450,28 @@ export const useCallStore = defineStore('call', () => {
 
   async function toggleSpeaker() {
     speakerOn.value = !speakerOn.value
-    await applyNativeAudioRoute(true, speakerOn.value)
+    if (usingNativeEngine.value) {
+      try {
+        await NativeWebRTC.setSpeaker({ speaker: speakerOn.value })
+      } catch {
+        // ignore
+      }
+    } else {
+      await applyNativeAudioRoute(true, speakerOn.value)
+    }
   }
 
   async function switchCamera() {
+    if (usingNativeEngine.value) {
+      if (!nativeHasLocalVideo.value) return
+      try {
+        const res = await NativeWebRTC.switchCamera()
+        if (res?.facingMode) facingMode.value = res.facingMode
+      } catch {
+        uiStore.showToast('切换摄像头失败')
+      }
+      return
+    }
     if (!localStream.value || !pc) return
     const oldVideo = localStream.value.getVideoTracks()[0]
     if (!oldVideo) return
@@ -1238,7 +1612,17 @@ export const useCallStore = defineStore('call', () => {
       // If callee accepted a video call in audio-only mode, downgrade gracefully
       if (sig.mediaType === 'audio' && mediaType.value === 'video') {
         mediaType.value = 'audio'
-        if (localStream.value) {
+        videoMuted.value = true
+        if (usingNativeEngine.value) {
+          nativeHasLocalVideo.value = false
+          await NativeWebRTC.startSession({
+            callId: sig.callId,
+            video: false,
+            speaker: speakerOn.value,
+            codecStrategy: codecStrategy.value,
+            iceServers: buildIceServers(),
+          })
+        } else if (localStream.value) {
           localStream.value.getVideoTracks().forEach((t) => {
             t.stop()
             localStream.value?.removeTrack(t)
@@ -1250,28 +1634,51 @@ export const useCallStore = defineStore('call', () => {
 
       try {
         const target = activePeer.value || peer
-        pc = createPeerConnection(target, sig.callId, true)
-        const offer = await pc.createOffer({
-          offerToReceiveAudio: true,
-          offerToReceiveVideo: mediaType.value === 'video',
-        })
-        const enhancedOfferSdp = offer.sdp
-          ? enhanceSdpForWeakNetwork(offer.sdp, {
-              strategy: codecStrategy.value,
-              reorderVideo: true,
-              isLan: !target.ip.includes(':'),
-            })
-          : offer.sdp
-        try {
-          await pc.setLocalDescription({ type: offer.type, sdp: enhancedOfferSdp })
-        } catch {
-          await pc.setLocalDescription(offer)
+        if (usingNativeEngine.value) {
+          armConnectTimeout(target, sig.callId)
+          const offer = await NativeWebRTC.createOffer()
+          const enhancedOfferSdp = enhanceSdpForWeakNetwork(offer.sdp, {
+            strategy: codecStrategy.value,
+            reorderVideo: true,
+            isLan: !target.ip.includes(':'),
+          })
+          let chosenSdp = enhancedOfferSdp
+          try {
+            await NativeWebRTC.setLocalDescription({ type: 'offer', sdp: enhancedOfferSdp })
+          } catch {
+            chosenSdp = offer.sdp
+            await NativeWebRTC.setLocalDescription({ type: 'offer', sdp: offer.sdp })
+          }
+          activeNegotiatedSdp = chosenSdp
+          await sendSignal(target, {
+            kind: 'offer',
+            callId: sig.callId,
+            sdp: { type: 'offer', sdp: chosenSdp },
+          })
+        } else {
+          pc = createPeerConnection(target, sig.callId, true)
+          const offer = await pc.createOffer({
+            offerToReceiveAudio: true,
+            offerToReceiveVideo: mediaType.value === 'video',
+          })
+          const enhancedOfferSdp = offer.sdp
+            ? enhanceSdpForWeakNetwork(offer.sdp, {
+                strategy: codecStrategy.value,
+                reorderVideo: true,
+                isLan: !target.ip.includes(':'),
+              })
+            : offer.sdp
+          try {
+            await pc.setLocalDescription({ type: offer.type, sdp: enhancedOfferSdp })
+          } catch {
+            await pc.setLocalDescription(offer)
+          }
+          await sendSignal(target, {
+            kind: 'offer',
+            callId: sig.callId,
+            sdp: pc.localDescription?.toJSON() || offer,
+          })
         }
-        await sendSignal(target, {
-          kind: 'offer',
-          callId: sig.callId,
-          sdp: pc.localDescription?.toJSON() || offer,
-        })
       } catch (err) {
         uiStore.showToast(`建立连接失败: ${err instanceof Error ? err.message : String(err)}`)
         hangup()
@@ -1282,30 +1689,59 @@ export const useCallStore = defineStore('call', () => {
     if (sig.kind === 'offer' && sig.sdp) {
       try {
         const target = activePeer.value || peer
-        if (!pc) {
-          pc = createPeerConnection(target, sig.callId, false)
+        if (usingNativeEngine.value) {
+          armConnectTimeout(target, sig.callId)
+          await NativeWebRTC.setRemoteDescription({
+            type: 'offer',
+            sdp: sig.sdp.sdp || '',
+          })
+          nativeRemoteDescSet = true
+          await flushPendingIce()
+          const answer = await NativeWebRTC.createAnswer()
+          const enhancedAnswerSdp = enhanceSdpForWeakNetwork(answer.sdp, {
+            strategy: codecStrategy.value,
+            reorderVideo: false,
+            isLan: !target.ip.includes(':'),
+          })
+          let chosenSdp = enhancedAnswerSdp
+          try {
+            await NativeWebRTC.setLocalDescription({ type: 'answer', sdp: enhancedAnswerSdp })
+          } catch {
+            chosenSdp = answer.sdp
+            await NativeWebRTC.setLocalDescription({ type: 'answer', sdp: answer.sdp })
+          }
+          activeNegotiatedSdp = chosenSdp
+          await sendSignal(target, {
+            kind: 'answer',
+            callId: sig.callId,
+            sdp: { type: 'answer', sdp: chosenSdp },
+          })
+        } else {
+          if (!pc) {
+            pc = createPeerConnection(target, sig.callId, false)
+          }
+          await pc.setRemoteDescription(new RTCSessionDescription(sig.sdp))
+          attachLocalTracks(pc, false)
+          await flushPendingIce()
+          const answer = await pc.createAnswer()
+          const enhancedAnswerSdp = answer.sdp
+            ? enhanceSdpForWeakNetwork(answer.sdp, {
+                strategy: codecStrategy.value,
+                reorderVideo: false,
+                isLan: !target.ip.includes(':'),
+              })
+            : answer.sdp
+          try {
+            await pc.setLocalDescription({ type: answer.type, sdp: enhancedAnswerSdp })
+          } catch {
+            await pc.setLocalDescription(answer)
+          }
+          await sendSignal(target, {
+            kind: 'answer',
+            callId: sig.callId,
+            sdp: pc.localDescription?.toJSON() || answer,
+          })
         }
-        await pc.setRemoteDescription(new RTCSessionDescription(sig.sdp))
-        attachLocalTracks(pc, false)
-        await flushPendingIce()
-        const answer = await pc.createAnswer()
-        const enhancedAnswerSdp = answer.sdp
-          ? enhanceSdpForWeakNetwork(answer.sdp, {
-              strategy: codecStrategy.value,
-              reorderVideo: false,
-              isLan: !target.ip.includes(':'),
-            })
-          : answer.sdp
-        try {
-          await pc.setLocalDescription({ type: answer.type, sdp: enhancedAnswerSdp })
-        } catch {
-          await pc.setLocalDescription(answer)
-        }
-        await sendSignal(target, {
-          kind: 'answer',
-          callId: sig.callId,
-          sdp: pc.localDescription?.toJSON() || answer,
-        })
       } catch (err) {
         uiStore.showToast(`应答失败: ${err instanceof Error ? err.message : String(err)}`)
         hangup()
@@ -1313,17 +1749,50 @@ export const useCallStore = defineStore('call', () => {
       return
     }
 
-    if (sig.kind === 'answer' && sig.sdp && pc) {
-      try {
-        await pc.setRemoteDescription(new RTCSessionDescription(sig.sdp))
-        await flushPendingIce()
-      } catch {
-        // ignore duplicate answer
+    if (sig.kind === 'answer' && sig.sdp) {
+      if (usingNativeEngine.value) {
+        try {
+          await NativeWebRTC.setRemoteDescription({
+            type: 'answer',
+            sdp: sig.sdp.sdp || '',
+          })
+          activeNegotiatedSdp = sig.sdp.sdp || activeNegotiatedSdp
+          nativeRemoteDescSet = true
+          await flushPendingIce()
+        } catch {
+          // ignore duplicate answer
+        }
+        return
+      }
+      if (pc) {
+        try {
+          await pc.setRemoteDescription(new RTCSessionDescription(sig.sdp))
+          await flushPendingIce()
+        } catch {
+          // ignore duplicate answer
+        }
       }
       return
     }
 
     if (sig.kind === 'ice' && sig.candidate) {
+      if (usingNativeEngine.value) {
+        if (nativeRemoteDescSet && sig.candidate.candidate) {
+          try {
+            await NativeWebRTC.addIceCandidate({
+              candidate: sig.candidate.candidate,
+              sdpMid: sig.candidate.sdpMid ?? '',
+              sdpMLineIndex: sig.candidate.sdpMLineIndex ?? 0,
+            })
+          } catch {
+            // ignore invalid candidate
+          }
+        } else {
+          pendingIce.push(sig.candidate)
+        }
+        void ev
+        return
+      }
       if (pc && pc.remoteDescription) {
         try {
           await pc.addIceCandidate(new RTCIceCandidate(sig.candidate))
@@ -1355,6 +1824,10 @@ export const useCallStore = defineStore('call', () => {
     formattedDuration,
     localStream,
     remoteStream,
+    usingNativeEngine,
+    nativeEngineLabel,
+    nativeHasLocalVideo,
+    nativeHasRemoteVideo,
     stats,
     qualityMode,
     codecStrategy,

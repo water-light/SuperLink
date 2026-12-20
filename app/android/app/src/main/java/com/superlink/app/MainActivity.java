@@ -18,6 +18,7 @@ public class MainActivity extends BridgeActivity {
     protected void onCreate(Bundle savedInstanceState) {
         registerPlugin(ShareReceivePlugin.class);
         registerPlugin(SharelibPlugin.class);
+        registerPlugin(NativeWebRTCPlugin.class);
         super.onCreate(savedInstanceState);
         EdgeToEdge.enable(this);
         if (getBridge() != null && getBridge().getWebView() != null) {

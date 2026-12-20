@@ -203,6 +203,7 @@ public final class SuperLinkBridgeViewController: CAPBridgeViewController {
     override public func capacitorDidLoad() {
         bridge?.registerPluginInstance(SharelibPlugin())
         bridge?.registerPluginInstance(ShareReceivePlugin())
+        bridge?.registerPluginInstance(NativeWebRTCPlugin())
         let bg = Self.adaptiveBackgroundColor
         view.backgroundColor = bg
         webView?.backgroundColor = bg

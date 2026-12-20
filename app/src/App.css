@@ -244,3 +244,18 @@ button:focus {
   transform: translate3d(100%, 0, 0);
   z-index: 30;
 }
+
+/* 原生 libwebrtc 视频底层穿透模式（仅全屏视频通话时生效） */
+html.sl-native-video-active,
+html.sl-native-video-active body,
+html.sl-native-video-active #app,
+html.sl-native-video-active .k-app {
+  background: transparent !important;
+  background-color: transparent !important;
+}
+
+html.sl-native-video-active .sl-page,
+html.sl-native-video-active .k-page {
+  opacity: 0 !important;
+  pointer-events: none !important;
+}
